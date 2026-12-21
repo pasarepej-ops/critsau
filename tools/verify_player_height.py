@@ -12,18 +12,18 @@ OBJ_DIR = os.path.join(ROOT, "My project (1)", "Assets", "Resources", "Models", 
 
 PLAYER_POS_Y = 1.0
 PLAYER_SCALE = 0.8
-FIT = 1.138614
+FIT = 1.916667
 ASSEMBLY = {
-    "PlayerTorso": ((0.0, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerHead": ((0.0, 0.50 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerCoatBack": ((0.0, -0.10 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerCoatLeft": ((0.0, -0.10 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerCoatRight": ((0.0, -0.10 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerArmLeft": ((-0.248 * FIT, 0.492 * FIT, 0.0), (0.0, 0.0, 6.0)),
-    "PlayerArmRight": ((0.248 * FIT, 0.492 * FIT, 0.0), (0.0, 0.0, -6.0)),
-    "PlayerLegLeft": ((-0.085 * FIT, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerLegRight": ((0.085 * FIT, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerKatana": ((0.0, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerTorso": ((0.0, 0.58 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerHead": ((0.0, 0.84 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerCoatBack": ((0.0, 0.58 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerCoatLeft": ((0.0, 0.58 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerCoatRight": ((0.0, 0.58 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerArmLeft": ((-0.22 * FIT, 0.82 * FIT, 0.0), (0.0, 0.0, 10.0)),
+    "PlayerArmRight": ((0.22 * FIT, 0.82 * FIT, 0.0), (0.0, 0.0, -10.0)),
+    "PlayerLegLeft": ((-0.092 * FIT, 0.58 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerLegRight": ((0.092 * FIT, 0.58 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerKatana": ((0.0, 0.58 * FIT, 0.0), (0.0, 0.0, 0.0)),
 }
 
 
@@ -57,7 +57,7 @@ def main():
         ymax = max(ymax, float(v[:, 1].max()))
         if name == "PlayerHead":
             # Eye band sits a little above the neck pivot on the sculpted face.
-            eye_local = pos[1] + 0.22 * FIT
+            eye_local = pos[1] + 0.12 * FIT
 
     local_height = ymax - ymin
     world_height = local_height * PLAYER_SCALE

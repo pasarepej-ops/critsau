@@ -167,7 +167,7 @@ def main():
     for face in hfaces:
         u, v = huvs[face[0][1]]
         tx, ty, col = uv_pixel(u, v, skin)
-        if 46 <= tx <= 65 and 2 <= ty <= 21 and int(col[0]) + int(col[1]) + int(col[2]) > 160:
+        if 48 <= tx <= 79 and 0 <= ty <= 23 and int(col[0]) + int(col[1]) + int(col[2]) > 160:
             hair_uv_pale += 1
     if hair_uv_pale:
         errors.append(f"PlayerHead: {hair_uv_pale} hairline/hair UVs sample pale pixels")
@@ -233,16 +233,16 @@ def main():
     # Height: boots on y=0, assembled world height ~1.84 and strictly under 2.
     fit = read_fit_scale()
     assembly = {
-        "PlayerTorso": ((0.0, -0.12 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerHead": ((0.0, 0.50 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerCoatBack": ((0.0, -0.10 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerCoatLeft": ((0.0, -0.10 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerCoatRight": ((0.0, -0.10 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerArmLeft": ((-0.248 * fit, 0.492 * fit, 0.0), (0.0, 0.0, 6.0)),
-        "PlayerArmRight": ((0.248 * fit, 0.492 * fit, 0.0), (0.0, 0.0, -6.0)),
-        "PlayerLegLeft": ((-0.085 * fit, -0.12 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerLegRight": ((0.085 * fit, -0.12 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerKatana": ((0.0, -0.12 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerTorso": ((0.0, 0.58 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerHead": ((0.0, 0.84 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerCoatBack": ((0.0, 0.58 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerCoatLeft": ((0.0, 0.58 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerCoatRight": ((0.0, 0.58 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerArmLeft": ((-0.22 * fit, 0.82 * fit, 0.0), (0.0, 0.0, 10.0)),
+        "PlayerArmRight": ((0.22 * fit, 0.82 * fit, 0.0), (0.0, 0.0, -10.0)),
+        "PlayerLegLeft": ((-0.092 * fit, 0.58 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerLegRight": ((0.092 * fit, 0.58 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerKatana": ((0.0, 0.58 * fit, 0.0), (0.0, 0.0, 0.0)),
     }
     ymin, ymax = 1e9, -1e9
     for name, (pos, rot) in assembly.items():

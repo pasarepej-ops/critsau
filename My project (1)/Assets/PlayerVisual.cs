@@ -15,14 +15,14 @@ public class PlayerVisual : MonoBehaviour
 
     // Uniformly fitted so the assembled model is 1.84 world blocks tall
     // under the player's 0.8 scale, with boots planted on the y = 0 ground.
-    const float FitScale = 1.138614f;
-    const float HipY = -0.12f * FitScale;
-    const float WaistY = -0.10f * FitScale;
-    const float ShoulderY = 0.492f * FitScale;
-    const float NeckY = 0.50f * FitScale;
-    const float ShoulderX = 0.248f * FitScale;
-    const float HipX = 0.085f * FitScale;
-    const float EyeAboveNeck = 0.22f * FitScale;
+    const float FitScale = 1.916667f;
+    const float HipY = 0.58f * FitScale;
+    const float WaistY = 0.58f * FitScale;
+    const float ShoulderY = 0.82f * FitScale;
+    const float NeckY = 0.84f * FitScale;
+    const float ShoulderX = 0.22f * FitScale;
+    const float HipX = 0.092f * FitScale;
+    const float EyeAboveNeck = 0.12f * FitScale;
     const float GroundY = 0f;
     const float TargetWorldHeight = 1.84f;
 
@@ -144,12 +144,12 @@ public class PlayerVisual : MonoBehaviour
 
         leftArm = NewEmpty("LeftArm", motionRoot).transform;
         leftArm.localPosition = new Vector3(-ShoulderX, ShoulderY, 0f);
-        leftArm.localRotation = Quaternion.Euler(0f, 0f, 6f);
+        leftArm.localRotation = Quaternion.Euler(0f, 0f, 10f);
         AttachMesh("LeftArmMesh", leftArm, "Models/Player/PlayerArmLeft", Vector3.zero, Quaternion.identity);
 
         rightArm = NewEmpty("RightArm", motionRoot).transform;
         rightArm.localPosition = new Vector3(ShoulderX, ShoulderY, 0f);
-        rightArm.localRotation = Quaternion.Euler(0f, 0f, -6f);
+        rightArm.localRotation = Quaternion.Euler(0f, 0f, -10f);
         AttachMesh("RightArmMesh", rightArm, "Models/Player/PlayerArmRight", Vector3.zero, Quaternion.identity);
 
         leftLeg = NewEmpty("LeftLeg", motionRoot).transform;
@@ -432,9 +432,9 @@ public class PlayerVisual : MonoBehaviour
 
         float damp = 1f - Mathf.Exp(-12f * Time.deltaTime);
         if (leftArm != null)
-            leftArm.localRotation = Quaternion.Slerp(leftArm.localRotation, Quaternion.Euler(swing, 0f, 6f), damp);
+            leftArm.localRotation = Quaternion.Slerp(leftArm.localRotation, Quaternion.Euler(swing, 0f, 10f), damp);
         if (rightArm != null)
-            rightArm.localRotation = Quaternion.Slerp(rightArm.localRotation, Quaternion.Euler(-swing, 0f, -6f), damp);
+            rightArm.localRotation = Quaternion.Slerp(rightArm.localRotation, Quaternion.Euler(-swing, 0f, -10f), damp);
         if (leftLeg != null)
             leftLeg.localRotation = Quaternion.Slerp(leftLeg.localRotation, Quaternion.Euler(-swing * 0.85f, 0f, 0f), damp);
         if (rightLeg != null)

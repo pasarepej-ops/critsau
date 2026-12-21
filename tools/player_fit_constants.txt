@@ -1,0 +1,8 @@
+FitScale 1.916667
+HipY 1.111667
+WaistY 1.111667
+ShoulderY 1.571667
+NeckY 1.610000
+ShoulderX 0.421667
+HipX 0.176333
+ArmZ 10.0
