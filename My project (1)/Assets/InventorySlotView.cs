@@ -47,6 +47,14 @@ public class InventorySlotView : MonoBehaviour, IPointerClickHandler
             && eventData.button != PointerEventData.InputButton.Right)
             return;
 
+        GameObject hit = eventData.pointerCurrentRaycast.gameObject;
+        if (hit != null)
+        {
+            InventorySlotView hitSlot = hit.GetComponentInParent<InventorySlotView>();
+            if (hitSlot != null && hitSlot != this)
+                return;
+        }
+
         bool right = eventData.button == PointerEventData.InputButton.Right;
         Inventory.Instance.HandleSlotClick(slotIndex, right);
         RefreshAll();

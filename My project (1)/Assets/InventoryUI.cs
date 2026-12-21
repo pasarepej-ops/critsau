@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 public class InventoryUI : MonoBehaviour
@@ -10,11 +11,18 @@ public class InventoryUI : MonoBehaviour
     const float SlotGap = 6f;
     const float Pad = 14f;
     const float TitleHeight = 46f;
-    const float HotbarGap = 12f;
+    const float HotbarGap = 16f;
+    const float SeparatorHeight = 2f;
+    const float ScreenEdge = 8f;
+    const float HudBottomMargin = 24f;
+    const float HudPad = 10f;
+    const float HudSlotSize = 64f;
+    const float HudSelectedLift = 10f;
 
     Canvas canvas;
     RectTransform overlay;
     RectTransform panel;
+    RectTransform separator;
     RectTransform cursorGhost;
     Image cursorIcon;
     Text cursorCount;
@@ -24,6 +32,8 @@ public class InventoryUI : MonoBehaviour
     InventorySlotView[] hotbarViews;
     bool built;
     bool open;
+    int lastScreenWidth;
+    int lastScreenHeight;
 
     void Awake()
     {
@@ -45,6 +55,8 @@ public class InventoryUI : MonoBehaviour
 
         if (open)
         {
+            if (Screen.width != lastScreenWidth || Screen.height != lastScreenHeight)
+                LayoutPanel();
             RefreshViews();
             UpdateCursorGhost();
         }
@@ -73,6 +85,7 @@ public class InventoryUI : MonoBehaviour
         Image dim = overlayGo.AddComponent<Image>();
         dim.color = new Color(0f, 0f, 0f, 0.45f);
         dim.raycastTarget = true;
+        overlayGo.AddComponent<InventoryBackgroundClick>();
 
         GameObject panelGo = NewUi("InventoryPanel", overlay);
         panel = panelGo.GetComponent<RectTransform>();
@@ -80,16 +93,10 @@ public class InventoryUI : MonoBehaviour
         panel.anchorMax = new Vector2(0.5f, 0.5f);
         panel.pivot = new Vector2(0.5f, 0.5f);
 
-        float gridWidth = Inventory.MainCols * SlotSize + (Inventory.MainCols - 1) * SlotGap;
-        float gridHeight = Inventory.MainRows * SlotSize + (Inventory.MainRows - 1) * SlotGap;
-        float panelWidth = Pad * 2f + gridWidth;
-        float panelHeight = Pad * 2f + TitleHeight + gridHeight + HotbarGap + SlotSize;
-        panel.sizeDelta = new Vector2(panelWidth, panelHeight);
-        panel.anchoredPosition = new Vector2(0f, 36f);
-
         Image panelImage = panelGo.AddComponent<Image>();
         panelImage.color = new Color(0.12f, 0.12f, 0.13f, 0.96f);
         panelImage.raycastTarget = true;
+        panelGo.AddComponent<InventoryBackgroundClick>();
 
         Outline panelEdge = panelGo.AddComponent<Outline>();
         panelEdge.effectColor = new Color(0f, 0f, 0f, 0.9f);
@@ -106,32 +113,157 @@ public class InventoryUI : MonoBehaviour
         }
 
         mainViews = new InventorySlotView[Inventory.MainSize];
-        float gridTop = -Pad - TitleHeight;
         for (int row = 0; row < Inventory.MainRows; row++)
         {
             for (int col = 0; col < Inventory.MainCols; col++)
             {
                 int mainIndex = row * Inventory.MainCols + col;
                 int slotIndex = Inventory.HotbarSize + mainIndex;
-                float x = -gridWidth * 0.5f + SlotSize * 0.5f + col * (SlotSize + SlotGap);
-                float y = gridTop - SlotSize * 0.5f - row * (SlotSize + SlotGap);
-                mainViews[mainIndex] = CreateSlot(panel, "Main " + (mainIndex + 1), slotIndex, new Vector2(x, y), false);
+                mainViews[mainIndex] = CreateSlot(panel, "Main " + (mainIndex + 1), slotIndex, false);
             }
         }
 
+        GameObject separatorGo = NewUi("HotbarSeparator", panel);
+        separator = separatorGo.GetComponent<RectTransform>();
+        separator.anchorMin = new Vector2(0.5f, 0.5f);
+        separator.anchorMax = new Vector2(0.5f, 0.5f);
+        separator.pivot = new Vector2(0.5f, 0.5f);
+        Image separatorImage = separatorGo.AddComponent<Image>();
+        separatorImage.color = new Color(1f, 1f, 1f, 0.12f);
+        separatorImage.raycastTarget = false;
+
         hotbarViews = new InventorySlotView[Inventory.HotbarSize];
-        float hotbarY = -panelHeight * 0.5f + Pad + SlotSize * 0.5f + 10f;
         for (int i = 0; i < Inventory.HotbarSize; i++)
-        {
-            float x = -gridWidth * 0.5f + SlotSize * 0.5f + i * (SlotSize + SlotGap);
-            hotbarViews[i] = CreateSlot(panel, "InvHotbar " + (i + 1), i, new Vector2(x, hotbarY), true);
-        }
+            hotbarViews[i] = CreateSlot(panel, "InvHotbar " + (i + 1), i, true);
 
         BuildCursorGhost(canvasTf);
+        LayoutPanel();
         built = true;
     }
 
-    InventorySlotView CreateSlot(Transform parent, string name, int slotIndex, Vector2 pos, bool hotbarRow)
+    void LayoutPanel()
+    {
+        if (panel == null) return;
+
+        lastScreenWidth = Screen.width;
+        lastScreenHeight = Screen.height;
+
+        float gridWidth = GridWidth();
+        float gridHeight = GridHeight();
+        float panelWidth = Pad * 2f + gridWidth;
+        float panelHeight = PanelHeight(gridHeight);
+
+        panel.anchorMin = new Vector2(0.5f, 0.5f);
+        panel.anchorMax = new Vector2(0.5f, 0.5f);
+        panel.pivot = new Vector2(0.5f, 0.5f);
+        panel.sizeDelta = new Vector2(panelWidth, panelHeight);
+        panel.localRotation = Quaternion.identity;
+
+        float hudReserve = HudReserve();
+        float availableHeight = Mathf.Max(32f, Screen.height - hudReserve - ScreenEdge * 2f);
+        float availableWidth = Mathf.Max(32f, Screen.width - ScreenEdge * 2f);
+        float scale = 1f;
+        if (panelHeight > availableHeight)
+            scale = availableHeight / panelHeight;
+        if (panelWidth > availableWidth)
+            scale = Mathf.Min(scale, availableWidth / panelWidth);
+        scale = Mathf.Clamp(scale, 0.4f, 1f);
+        panel.localScale = new Vector3(scale, scale, 1f);
+
+        float scaledHeight = panelHeight * scale;
+        float halfScreen = Screen.height * 0.5f;
+        float minCenterY = -halfScreen + hudReserve + scaledHeight * 0.5f + ScreenEdge;
+        float maxCenterY = halfScreen - scaledHeight * 0.5f - ScreenEdge;
+        float preferredY = 20f;
+        float y = preferredY;
+        if (minCenterY > maxCenterY)
+            y = (minCenterY + maxCenterY) * 0.5f;
+        else
+            y = Mathf.Clamp(preferredY, minCenterY, maxCenterY);
+        panel.anchoredPosition = new Vector2(0f, y);
+
+        LayoutSlots(gridWidth, panelHeight);
+    }
+
+    void LayoutSlots(float gridWidth, float panelHeight)
+    {
+        float top = panelHeight * 0.5f;
+        float firstRowCenterY = top - Pad - TitleHeight - SlotSize * 0.5f;
+
+        if (mainViews != null)
+        {
+            for (int row = 0; row < Inventory.MainRows; row++)
+            {
+                for (int col = 0; col < Inventory.MainCols; col++)
+                {
+                    int mainIndex = row * Inventory.MainCols + col;
+                    if (mainViews[mainIndex] == null) continue;
+                    RectTransform slotRt = mainViews[mainIndex].GetComponent<RectTransform>();
+                    float x = -gridWidth * 0.5f + SlotSize * 0.5f + col * (SlotSize + SlotGap);
+                    float y = firstRowCenterY - row * (SlotSize + SlotGap);
+                    PlaceSlot(slotRt, new Vector2(x, y));
+                }
+            }
+        }
+
+        float gridBottom = firstRowCenterY - (Inventory.MainRows - 1) * (SlotSize + SlotGap) - SlotSize * 0.5f;
+        float hotbarCenterY = -panelHeight * 0.5f + Pad + SlotSize * 0.5f;
+        float separatorY = (gridBottom + (hotbarCenterY + SlotSize * 0.5f)) * 0.5f;
+
+        if (separator != null)
+        {
+            separator.anchorMin = new Vector2(0.5f, 0.5f);
+            separator.anchorMax = new Vector2(0.5f, 0.5f);
+            separator.pivot = new Vector2(0.5f, 0.5f);
+            separator.sizeDelta = new Vector2(gridWidth, SeparatorHeight);
+            separator.anchoredPosition = new Vector2(0f, separatorY);
+        }
+
+        if (hotbarViews != null)
+        {
+            for (int i = 0; i < hotbarViews.Length; i++)
+            {
+                if (hotbarViews[i] == null) continue;
+                RectTransform slotRt = hotbarViews[i].GetComponent<RectTransform>();
+                float x = -gridWidth * 0.5f + SlotSize * 0.5f + i * (SlotSize + SlotGap);
+                PlaceSlot(slotRt, new Vector2(x, hotbarCenterY));
+            }
+        }
+    }
+
+    static void PlaceSlot(RectTransform slotRt, Vector2 pos)
+    {
+        if (slotRt == null) return;
+        slotRt.anchorMin = new Vector2(0.5f, 0.5f);
+        slotRt.anchorMax = new Vector2(0.5f, 0.5f);
+        slotRt.pivot = new Vector2(0.5f, 0.5f);
+        slotRt.sizeDelta = new Vector2(SlotSize, SlotSize);
+        slotRt.anchoredPosition = pos;
+        slotRt.localScale = Vector3.one;
+        slotRt.localRotation = Quaternion.identity;
+    }
+
+    static float GridWidth()
+    {
+        return Inventory.MainCols * SlotSize + (Inventory.MainCols - 1) * SlotGap;
+    }
+
+    static float GridHeight()
+    {
+        return Inventory.MainRows * SlotSize + (Inventory.MainRows - 1) * SlotGap;
+    }
+
+    static float PanelHeight(float gridHeight)
+    {
+        return Pad + TitleHeight + gridHeight + HotbarGap + SlotSize + Pad;
+    }
+
+    static float HudReserve()
+    {
+        return HudBottomMargin + HudPad * 2f + HudSlotSize + HudSelectedLift;
+    }
+
+    InventorySlotView CreateSlot(Transform parent, string name, int slotIndex, bool hotbarRow)
     {
         GameObject slotGo = NewUi(name, parent);
         RectTransform slotRt = slotGo.GetComponent<RectTransform>();
@@ -139,7 +271,6 @@ public class InventoryUI : MonoBehaviour
         slotRt.anchorMax = new Vector2(0.5f, 0.5f);
         slotRt.pivot = new Vector2(0.5f, 0.5f);
         slotRt.sizeDelta = new Vector2(SlotSize, SlotSize);
-        slotRt.anchoredPosition = pos;
 
         Image hit = slotGo.AddComponent<Image>();
         hit.color = new Color(1f, 1f, 1f, 0.01f);
@@ -185,6 +316,10 @@ public class InventoryUI : MonoBehaviour
         cursorGhost.pivot = new Vector2(0.5f, 0.5f);
         cursorGhost.sizeDelta = new Vector2(SlotSize, SlotSize);
 
+        CanvasGroup ghostGroup = ghostGo.AddComponent<CanvasGroup>();
+        ghostGroup.blocksRaycasts = false;
+        ghostGroup.interactable = false;
+
         cursorIcon = ghostGo.AddComponent<Image>();
         cursorIcon.raycastTarget = false;
 
@@ -213,6 +348,7 @@ public class InventoryUI : MonoBehaviour
         {
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
+            LayoutPanel();
             RefreshViews();
             UpdateCursorGhost();
         }
@@ -275,11 +411,18 @@ public class InventoryUI : MonoBehaviour
 
         cursorGhost.SetAsLastSibling();
         cursorGhost.position = Input.mousePosition;
+        cursorIcon.raycastTarget = false;
         cursorIcon.color = Inventory.PrefabColor(inventory.HeldPrefab);
         if (cursorName != null)
+        {
+            cursorName.raycastTarget = false;
             cursorName.text = Inventory.PrefabLabel(inventory.HeldPrefab);
+        }
         if (cursorCount != null)
+        {
+            cursorCount.raycastTarget = false;
             cursorCount.text = inventory.HeldCount.ToString();
+        }
     }
 
     GameObject NewUi(string name, Transform parent)
@@ -361,5 +504,37 @@ public class InventoryUI : MonoBehaviour
         rt.pivot = pivot;
         rt.anchoredPosition = pos;
         rt.sizeDelta = size;
+    }
+}
+
+// Clicks on the dim overlay or panel gaps must never drop or clear a held stack.
+public class InventoryBackgroundClick : MonoBehaviour, IPointerClickHandler
+{
+    public void OnPointerClick(PointerEventData eventData)
+    {
+        if (!Inventory.IsOpen || Inventory.Instance == null) return;
+        if (eventData.button != PointerEventData.InputButton.Left
+            && eventData.button != PointerEventData.InputButton.Right)
+            return;
+
+        if (OriginatedOnSlot(eventData))
+            return;
+
+        Inventory.Instance.HandleBackgroundClick();
+    }
+
+    static bool OriginatedOnSlot(PointerEventData eventData)
+    {
+        if (HasSlot(eventData.pointerPress)) return true;
+        if (HasSlot(eventData.pointerEnter)) return true;
+        if (eventData.pointerCurrentRaycast.gameObject != null
+            && HasSlot(eventData.pointerCurrentRaycast.gameObject))
+            return true;
+        return false;
+    }
+
+    static bool HasSlot(GameObject go)
+    {
+        return go != null && go.GetComponentInParent<InventorySlotView>() != null;
     }
 }
