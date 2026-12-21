@@ -10,10 +10,14 @@ public class PlayerMovement : MonoBehaviour
     private float xRotation = 0f;
     private Vector3 velocity;
     private bool isGrounded;
+    private PlayerCamera playerCamera;
+
+    public float LookPitch { get { return xRotation; } }
 
     void Start()
     {
         controller = GetComponent<CharacterController>();
+        playerCamera = GetComponent<PlayerCamera>();
         Cursor.lockState = CursorLockMode.Locked;
     }
 
@@ -48,14 +52,20 @@ public class PlayerMovement : MonoBehaviour
 
         if (Inventory.IsOpen) return;
 
-        // Камера мишкою
+        // Камера мишкою: yaw на гравці, pitch зберігаємо для PlayerCamera.
         float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
         float mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity;
 
         xRotation -= mouseY;
         xRotation = Mathf.Clamp(xRotation, -80f, 80f);
 
-        Camera.main.transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
         transform.Rotate(Vector3.up * mouseX);
+
+        if (playerCamera == null)
+            playerCamera = GetComponent<PlayerCamera>();
+
+        // Якщо окремої камери немає — лишаємо старий first-person на дочірній камері.
+        if (playerCamera == null && Camera.main != null)
+            Camera.main.transform.localRotation = Quaternion.Euler(xRotation, 0f, 0f);
     }
 }

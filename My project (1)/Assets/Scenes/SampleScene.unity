@@ -922,6 +922,8 @@ GameObject:
   - component: {fileID: 1411665700}
   - component: {fileID: 1411665701}
   - component: {fileID: 1411665702}
+  - component: {fileID: 1411665703}
+  - component: {fileID: 1411665704}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -1015,6 +1017,40 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Inventory
   maxStackSize: 64
+--- !u!114 &1411665703
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1411665694}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6c1a9e4b8d2f4a71b5c0e3d7a9f24618, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerVisual
+  walkSwing: 28
+  walkCycleSpeed: 9
+  idleSway: 2.2
+--- !u!114 &1411665704
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1411665694}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4e8b2c7a1d9f4e63a0b5c8d2e7f13490, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerCamera
+  toggleKey: 286
+  eyeLocalY: 0.6
+  thirdPersonDistance: 3.6
+  thirdPersonHeight: 0.18
+  collisionRadius: 0.18
+  collisionSkin: 0.12
+  followSmooth: 16
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
