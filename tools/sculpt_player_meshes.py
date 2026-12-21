@@ -488,7 +488,10 @@ def split_parts(vol, xy, zy, marks):
         x = int(x)
         y = int(y)
         z = int(z)
-        if y >= neck:
+        # The detected neck row sits across the lower face. The chin is the
+        # voxel row below it, so the whole jaw stays with the head.
+        chin = max(0, neck - 1)
+        if y >= chin:
             parts["head"][x, y, z] = True
             continue
 
@@ -577,15 +580,22 @@ def split_parts(vol, xy, zy, marks):
     if parts["leg_r"].sum() < min_leg_voxels:
         stamp_leg("leg_r", lr0, lr1)
 
-    # Neck stub so the head pivot has a clean jaw underside.
-    neck_y = max(0, neck - 1)
+    # Chin, mouth, and lower face stay exclusively on the head. Shoulder-cap
+    # copies must not put those voxels back onto the torso.
+    chin = max(0, neck - 1)
+    parts["head"][:, chin:, :] |= vol[:, chin:, :]
+    for name in ("torso", "arm_l", "arm_r", "coat_back", "coat_left", "coat_right", "leg_l", "leg_r"):
+        parts[name][:, chin:, :] = False
+
+    # Neck plug under the chin so look-pitch cannot open the collar ring.
+    plug_y = max(0, chin - 1)
     for x in range(w):
         for z in range(d):
-            if vol[x, neck_y, z] and abs(x - cx) <= vox_f(2.4) and abs(z - cz) <= vox_f(2.4):
-                parts["head"][x, neck_y, z] = True
+            if abs(x - cx) <= vox_f(1.2) and abs(z - cz) <= vox_f(1.2):
+                parts["head"][x, plug_y, z] = True
 
     # Shoulder caps stay with the torso so arm swing does not tear a hole.
-    for y in range(shoulder - 1, min(H, shoulder + 3)):
+    for y in range(shoulder - 1, min(H, chin)):
         for x in range(w):
             for z in range(d):
                 if not vol[x, y, z]:
@@ -984,7 +994,7 @@ def build_all():
     hip_x_r = float(np.median(leg_r_xs)) if len(leg_r_xs) else cx + 3
 
     origins = {
-        "PlayerHead": (cx, float(neck), cz),
+        "PlayerHead": (cx, float(max(0, neck - 1)), cz),
         "PlayerTorso": (cx, float(hip), cz),
         "PlayerCoatBack": (cx, float(hip), cz),
         "PlayerCoatLeft": (cx, float(hip), cz),
@@ -1035,7 +1045,7 @@ def build_all():
     # Head pivot at neck, arms at shoulders, legs/torso/coat/katana at hip/waist.
     base_assembly = {
         "PlayerTorso": {"pos": (0.0, 0.0, 0.0), "rot": (0.0, 0.0, 0.0)},
-        "PlayerHead": {"pos": (0.0, float(neck - hip), 0.0), "rot": (0.0, 0.0, 0.0)},
+        "PlayerHead": {"pos": (0.0, float(max(0, neck - 1) - hip), 0.0), "rot": (0.0, 0.0, 0.0)},
         "PlayerCoatBack": {"pos": (0.0, 0.0, 0.0), "rot": (0.0, 0.0, 0.0)},
         "PlayerCoatLeft": {"pos": (0.0, 0.0, 0.0), "rot": (0.0, 0.0, 0.0)},
         "PlayerCoatRight": {"pos": (0.0, 0.0, 0.0), "rot": (0.0, 0.0, 0.0)},
@@ -1083,7 +1093,7 @@ def build_all():
         "fit_scale": 1.0,
         "hip_y": 0.0,
         "waist_y": 0.0,
-        "neck_y": float((neck - hip) * scale),
+        "neck_y": float((max(0, neck - 1) - hip) * scale),
         "shoulder_y": float((shoulder - hip) * scale),
         "shoulder_x": float(abs(shoulder_x_r - cx) * scale),
         "left_shoulder_x": float(abs(shoulder_x_l - cx) * scale),
@@ -1098,7 +1108,7 @@ def build_all():
     }
     # eye sits on the face, a few voxels above the neck pivot
     face_y = neck + vox_i(4)
-    payload["eye_above_neck"] = float((face_y - neck) * scale)
+    payload["eye_above_neck"] = float((face_y - max(0, neck - 1)) * scale)
     with open(pivot_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
     print("wrote", pivot_path, payload)
