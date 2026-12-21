@@ -106,7 +106,57 @@ PIX = {
 }
 
 
+SKIN_RGBA = None
+
+
+def load_skin_rgba():
+    global SKIN_RGBA
+    if SKIN_RGBA is None:
+        SKIN_RGBA = np.array(Image.open(SKIN_PATH).convert("RGBA"))
+    return SKIN_RGBA
+
+
+def pixel_alpha(px, py):
+    skin = load_skin_rgba()
+    x = int(min(TEX - 1, max(0, px)))
+    y = int(min(TEX - 1, max(0, py)))
+    return int(skin[y, x, 3])
+
+
+def snap_opaque(px, py, island=None):
+    """Keep UV samples on fully opaque atlas pixels."""
+    px = int(round(px))
+    py = int(round(py))
+    if island is not None:
+        px, py = clamp_island(px, py, island)
+    if pixel_alpha(px, py) == 255:
+        return px, py
+
+    skin = load_skin_rgba()
+    if island is None:
+        x0, y0, x1, y1 = 0, 0, int(TEX) - 1, int(TEX) - 1
+    else:
+        ix, iy, iw, ih = island
+        x0, y0, x1, y1 = ix, iy, ix + iw - 1, iy + ih - 1
+
+    best = None
+    best_d = 1e9
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            if int(skin[y, x, 3]) != 255:
+                continue
+            d = (x - px) * (x - px) + (y - py) * (y - py)
+            if d < best_d:
+                best_d = d
+                best = (x, y)
+    if best is None:
+        # Fall back to a known opaque coat pixel rather than a transparent hole.
+        return PIX["coat"]
+    return best
+
+
 def px_uv(px, py):
+    px, py = snap_opaque(px, py)
     return ((px + 0.5) / TEX, 1.0 - (py + 0.5) / TEX)
 
 
@@ -163,19 +213,27 @@ class VoxelGrid:
         for y in range(ya, yb + 1):
             self.fill_ellipsoid(cx, y + 0.5, cz, rx, 0.6, rz, mat, overwrite)
 
-    def stamp_spike(self, origin, direction, length, r0, r1, mat):
-        ox, oy, oz = origin
-        dx, dy, dz = direction
-        mag = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
-        dx, dy, dz = dx / mag, dy / mag, dz / mag
-        steps = max(2, int(math.ceil(length * 2)))
-        for i in range(steps + 1):
-            t = i / float(steps)
-            r = r0 + (r1 - r0) * t
-            cx = ox + dx * length * t
-            cy = oy + dy * length * t
-            cz = oz + dz * length * t
-            self.fill_ellipsoid(cx, cy, cz, r, r, r, mat, overwrite=True)
+    def stamp_lock(self, points, r0, r1, mat):
+        """Stamp a thick tapered hair lock along a polyline of voxel centers."""
+        if len(points) < 2:
+            return
+        samples = []
+        for i in range(len(points) - 1):
+            ax, ay, az = points[i]
+            bx, by, bz = points[i + 1]
+            dist = math.sqrt((bx - ax) ** 2 + (by - ay) ** 2 + (bz - az) ** 2)
+            steps = max(2, int(math.ceil(dist * 2.2)))
+            for s in range(steps):
+                t = s / float(steps)
+                samples.append((ax + (bx - ax) * t, ay + (by - ay) * t, az + (bz - az) * t))
+        samples.append(points[-1])
+        last = max(1, len(samples) - 1)
+        for i, (cx, cy, cz) in enumerate(samples):
+            t = i / float(last)
+            # Keep the lock chunky through the first half, then taper to a crisp tip.
+            ease = t * t
+            r = r0 + (r1 - r0) * ease
+            self.fill_ellipsoid(cx, cy, cz, r, r * 0.92, r, mat, overwrite=True)
 
     def bounds(self):
         xs = [p[0] for p in self.v]
@@ -184,13 +242,14 @@ class VoxelGrid:
         return min(xs), min(ys), min(zs), max(xs), max(ys), max(zs)
 
 
-# Face axes: outward normal, and corner offsets in CCW order when viewed from outside
-# in a right-handed frame (OBJ). Unity's importer converts handedness.
+# Face axes: outward normal, and corner offsets in right-handed CCW order when
+# viewed from outside. Unity's OBJ importer negates X and converts winding, so
+# the file itself must keep this outward CCW order.
 FACES = (
-    ((1, 0, 0), ((1, 0, 0), (1, 0, 1), (1, 1, 1), (1, 1, 0))),
-    ((-1, 0, 0), ((0, 0, 1), (0, 0, 0), (0, 1, 0), (0, 1, 1))),
-    ((0, 1, 0), ((0, 1, 0), (1, 1, 0), (1, 1, 1), (0, 1, 1))),
-    ((0, -1, 0), ((0, 0, 1), (1, 0, 1), (1, 0, 0), (0, 0, 0))),
+    ((1, 0, 0), ((1, 0, 0), (1, 1, 0), (1, 1, 1), (1, 0, 1))),
+    ((-1, 0, 0), ((0, 0, 1), (0, 1, 1), (0, 1, 0), (0, 0, 0))),
+    ((0, 1, 0), ((0, 1, 0), (0, 1, 1), (1, 1, 1), (1, 1, 0))),
+    ((0, -1, 0), ((0, 0, 1), (0, 0, 0), (1, 0, 0), (1, 0, 1))),
     ((0, 0, 1), ((0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1))),
     ((0, 0, -1), ((1, 0, 0), (0, 0, 0), (0, 1, 0), (1, 1, 0))),
 )
@@ -232,7 +291,8 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
                 uu = 1.0 - uu
             px = ix + uu * (iw - 0.001)
             py = iy + (1.0 - vv) * (ih - 0.001)
-            uvs.append((px / TEX, 1.0 - py / TEX))
+            px, py = snap_opaque(px, py, island)
+            uvs.append(((px + 0.5) / TEX, 1.0 - (py + 0.5) / TEX))
         return uvs
 
     # Head face projection so eyes/mouth land on the sculpted front.
@@ -251,9 +311,7 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
     if mat == HAIR:
         island = UV["hair_top"] if ny > 0 else UV["hair"]
         px, py = pick_pixel(island, int(cx), int(cy), int(cz), 3)
-        # Keep samples on opaque hair pixels.
-        if island == UV["hair"] and py >= 16:
-            py = 12 + (hash2(int(cx), int(cy), int(cz), 9) % 4)
+        px, py = snap_opaque(px, py, island)
         u, v = px_uv(px, py)
         return [(u, v)] * 4
 
@@ -307,7 +365,9 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
         return [(u, v)] * 4
 
     if mat == SAYA:
-        px, py = pick_pixel((2, 93, 10, 14), int(cx), int(cy), int(cz), 4)
+        island = (2, 93, 10, 14)
+        px, py = pick_pixel(island, int(cx), int(cy), int(cz), 4)
+        px, py = snap_opaque(px, py, island)
         u, v = px_uv(px, py)
         return [(u, v)] * 4
 
@@ -318,39 +378,39 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
             return project_island(UV["shirt_back"], "x", "y", minx, maxx + 1, miny, maxy + 1, flip_u=False)
         island = UV["shirt_side"]
         px, py = pick_pixel(island, int(cx), int(cy), int(cz), 5)
+        px, py = snap_opaque(px, py, island)
         u, v = px_uv(px, py)
         return [(u, v)] * 4
 
     if mat in (COAT, COLLAR):
-        if part.startswith("coat"):
-            island = UV["coat_noise"]
-            # Opaque coat fabric; ragged hem is geometry, not alpha.
-            px, py = pick_pixel(island, int(cx), int(cy), int(cz), 6)
-            # Darker fold columns.
-            if int(cx) % 3 == 0:
-                px, py = pick_pixel(UV["coat_side"], int(cx), int(cy), int(cz), 8)
-            u, v = px_uv(px, py)
-            return [(u, v)] * 4
-        if nz > 0:
-            return project_island(UV["coat_front"], "x", "y", minx, maxx + 1, miny, maxy + 1, flip_u=True)
-        if nz < 0:
-            return project_island(UV["coat_back"], "x", "y", minx, maxx + 1, miny, maxy + 1, flip_u=False)
-        px, py = pick_pixel(UV["coat_side"], int(cx), int(cy), int(cz), 7)
+        # coat_front has a transparent open-jacket gap. Solid sculpted cloth
+        # must sample opaque fabric only; the opening is geometry, not alpha.
+        island = UV["coat_noise"]
+        px, py = pick_pixel(island, int(cx), int(cy), int(cz), 6)
+        if int(cx) % 3 == 0:
+            px, py = pick_pixel(UV["coat_side"], int(cx), int(cy), int(cz), 8)
+            px, py = snap_opaque(px, py, UV["coat_side"])
+        else:
+            px, py = snap_opaque(px, py, island)
         u, v = px_uv(px, py)
         return [(u, v)] * 4
 
     if mat == TROUSER:
         island = UV["leg_r"] if part.endswith("right") or part.endswith("Right") else UV["leg_l"]
         # Keep to the upper trouser band of the island.
-        px, py = pick_pixel((island[0], island[1], island[2], 8), int(cx), int(cy), int(cz), 2)
+        band = (island[0], island[1], island[2], 8)
+        px, py = pick_pixel(band, int(cx), int(cy), int(cz), 2)
+        px, py = snap_opaque(px, py, band)
         u, v = px_uv(px, py)
         return [(u, v)] * 4
 
     if mat == BOOT:
         island = UV["leg_r"] if "Right" in part or part.endswith("right") else UV["leg_l"]
-        px, py = pick_pixel((island[0], island[1] + 9, island[2], 4), int(cx), int(cy), int(cz), 1)
+        band = (island[0], island[1] + 9, island[2], 4)
+        px, py = pick_pixel(band, int(cx), int(cy), int(cz), 1)
         if nz > 0 and (int(cy) % 3 == 0):
             px, py = PIX["boot_stud"]
+        px, py = snap_opaque(px, py, island)
         u, v = px_uv(px, py)
         return [(u, v)] * 4
 
@@ -558,65 +618,51 @@ def sculpt_head():
     g.fill_ellipsoid(0.0, 10.6, 6.4, 1.1, 1.6, 1.1, SKIN)
 
     def hair_cut(x, y, z):
-        if z >= 3.5 and 6 <= y <= 16 and abs(x) <= 5.6:
+        # Leave the face opening clear so bangs and sideburns frame the cheeks.
+        if z >= 3.2 and 6 <= y <= 15 and abs(x) <= 5.2:
             return False
         return True
 
-    g.fill_ellipsoid(0.0, 15.0, -0.8, 8.0, 7.6, 7.6, HAIR, overwrite=True, cut=hair_cut)
-    g.fill_ellipsoid(0.0, 15.4, -5.8, 7.4, 6.2, 5.4, HAIR)
-    g.fill_ellipsoid(0.0, 19.0, -3.6, 6.8, 4.0, 5.4, HAIR)
+    # Compact crown so the swept locks stay readable instead of melting together.
+    g.fill_ellipsoid(0.0, 15.0, -1.2, 7.4, 6.6, 6.8, HAIR, overwrite=True, cut=hair_cut)
+    g.fill_ellipsoid(0.0, 16.2, -4.8, 6.6, 5.4, 5.0, HAIR)
+    g.fill_ellipsoid(0.0, 18.8, -2.6, 5.8, 3.4, 4.6, HAIR)
 
+    # Downward-angled bangs that frame the forehead and leave the eyes open.
     bangs = [
-        (-5.2, 16.2, 5.6, 1.8),
-        (-3.2, 17.0, 6.6, 2.0),
-        (-1.2, 16.4, 6.8, 1.8),
-        (1.0, 17.2, 6.8, 1.9),
-        (3.0, 16.4, 6.6, 1.8),
-        (5.0, 15.4, 5.6, 1.6),
-        (-4.0, 15.0, 6.4, 1.4),
-        (4.2, 15.0, 6.4, 1.4),
-        (0.0, 18.2, 6.0, 1.7),
-        (-2.0, 18.6, 5.4, 1.5),
-        (2.2, 18.4, 5.4, 1.5),
+        [(-4.4, 17.6, 4.6), (-4.8, 16.2, 5.8), (-4.6, 15.0, 6.2)],
+        [(-2.2, 18.2, 5.2), (-2.4, 16.6, 6.4), (-2.1, 15.2, 6.6)],
+        [(0.0, 18.6, 5.4), (0.0, 16.8, 6.6), (0.0, 15.4, 6.7)],
+        [(2.2, 18.2, 5.2), (2.4, 16.6, 6.4), (2.1, 15.2, 6.6)],
+        [(4.4, 17.6, 4.6), (4.8, 16.2, 5.8), (4.6, 15.0, 6.2)],
     ]
-    for x, y, z, r in bangs:
-        g.fill_ellipsoid(x, y, z, r, r * 1.25, r * 0.8, HAIR)
+    for lock in bangs:
+        g.stamp_lock(lock, 1.7, 0.75, HAIR)
 
-    g.fill_box(-7.4, 8, 0.5, -5.6, 15.5, 3.6, HAIR)
-    g.fill_box(5.6, 8, 0.5, 7.4, 15.5, 3.6, HAIR)
-    g.fill_ellipsoid(-6.8, 9.2, 2.2, 1.4, 3.6, 1.6, HAIR)
-    g.fill_ellipsoid(6.8, 9.2, 2.2, 1.4, 3.6, 1.6, HAIR)
+    # Neat sideburns framing the cheeks.
+    g.stamp_lock([(-6.4, 15.2, 1.4), (-6.6, 12.4, 2.2), (-6.3, 9.4, 2.4)], 1.55, 0.8, HAIR)
+    g.stamp_lock([(6.4, 15.2, 1.4), (6.6, 12.4, 2.2), (6.3, 9.4, 2.4)], 1.55, 0.8, HAIR)
 
-    # Long layered swept-back spikes. Length is in voxels.
-    spikes = [
-        ((0.0, 22.0, -1.2), (0.04, 0.72, -0.69), 12.5, 2.0, 0.45),
-        ((-2.2, 21.6, -1.8), (-0.22, 0.68, -0.70), 12.0, 1.9, 0.42),
-        ((2.4, 21.8, -1.6), (0.24, 0.70, -0.67), 12.2, 1.9, 0.42),
-        ((-4.4, 20.2, -2.4), (-0.48, 0.52, -0.70), 11.0, 1.8, 0.40),
-        ((4.6, 20.4, -2.2), (0.50, 0.50, -0.70), 11.2, 1.8, 0.40),
-        ((-6.4, 18.0, -2.6), (-0.78, 0.28, -0.56), 10.0, 1.7, 0.38),
-        ((6.6, 18.2, -2.4), (0.80, 0.26, -0.54), 10.2, 1.7, 0.38),
-        ((-7.6, 15.6, -1.2), (-0.94, 0.10, -0.32), 8.6, 1.5, 0.35),
-        ((7.7, 15.8, -1.0), (0.95, 0.12, -0.30), 8.8, 1.5, 0.35),
-        ((0.2, 21.0, -4.8), (0.06, 0.38, -0.92), 12.4, 1.9, 0.40),
-        ((-2.6, 19.6, -5.6), (-0.28, 0.26, -0.92), 11.2, 1.8, 0.38),
-        ((2.8, 19.8, -5.4), (0.30, 0.24, -0.92), 11.4, 1.8, 0.38),
-        ((-5.0, 17.4, -6.0), (-0.46, 0.10, -0.88), 10.0, 1.6, 0.35),
-        ((5.2, 17.6, -5.8), (0.48, 0.08, -0.88), 10.2, 1.6, 0.35),
-        ((-1.0, 23.0, -3.0), (-0.10, 0.88, -0.46), 9.4, 1.6, 0.35),
-        ((1.4, 23.2, -2.8), (0.14, 0.90, -0.42), 9.6, 1.6, 0.35),
-        ((-3.4, 22.2, 0.2), (-0.32, 0.84, -0.42), 8.6, 1.5, 0.34),
-        ((3.6, 22.0, 0.0), (0.34, 0.82, -0.44), 8.8, 1.5, 0.34),
-        ((0.0, 19.2, -7.4), (0.00, 0.14, -0.99), 10.4, 1.7, 0.35),
-        ((-6.6, 19.4, 0.4), (-0.68, 0.58, -0.44), 8.0, 1.4, 0.32),
-        ((6.8, 19.2, 0.2), (0.70, 0.56, -0.44), 8.0, 1.4, 0.32),
-        ((-2.0, 16.8, -7.8), (-0.16, 0.02, -0.99), 8.8, 1.5, 0.32),
-        ((2.2, 17.0, -7.6), (0.18, 0.02, -0.99), 8.8, 1.5, 0.32),
-        ((-4.8, 21.4, -0.6), (-0.40, 0.78, -0.48), 9.0, 1.5, 0.32),
-        ((5.0, 21.2, -0.4), (0.42, 0.76, -0.48), 9.0, 1.5, 0.32),
+    # Thick swept-back crown and side locks. Bases are 3-4 voxels wide and
+    # taper to a 1-2 voxel tip. Direction is backward (-Z) and slightly up.
+    locks = [
+        [(0.0, 20.6, -0.6), (0.0, 22.0, -4.8), (0.0, 22.4, -9.2), (0.0, 21.6, -13.0)],
+        [(-2.8, 20.2, -0.8), (-3.4, 21.6, -5.0), (-3.8, 21.8, -9.4), (-3.6, 21.0, -12.8)],
+        [(2.8, 20.2, -0.8), (3.4, 21.6, -5.0), (3.8, 21.8, -9.4), (3.6, 21.0, -12.8)],
+        [(-5.2, 18.8, -1.2), (-6.2, 19.8, -5.2), (-6.8, 19.8, -9.2), (-6.6, 19.0, -12.2)],
+        [(5.2, 18.8, -1.2), (6.2, 19.8, -5.2), (6.8, 19.8, -9.2), (6.6, 19.0, -12.2)],
+        [(-7.2, 16.6, -1.0), (-8.2, 17.2, -4.8), (-8.6, 16.8, -8.4), (-8.2, 16.0, -11.0)],
+        [(7.2, 16.6, -1.0), (8.2, 17.2, -4.8), (8.6, 16.8, -8.4), (8.2, 16.0, -11.0)],
+        [(0.0, 18.6, -5.4), (0.0, 19.4, -9.2), (0.0, 19.0, -12.6), (0.0, 18.2, -15.0)],
+        [(-3.0, 17.8, -5.6), (-3.6, 18.4, -9.4), (-3.8, 17.8, -12.6), (-3.6, 17.0, -14.6)],
+        [(3.0, 17.8, -5.6), (3.6, 18.4, -9.4), (3.8, 17.8, -12.6), (3.6, 17.0, -14.6)],
+        [(-5.6, 16.2, -5.2), (-6.4, 16.4, -8.8), (-6.6, 15.6, -11.6), (-6.2, 14.8, -13.4)],
+        [(5.6, 16.2, -5.2), (6.4, 16.4, -8.8), (6.6, 15.6, -11.6), (6.2, 14.8, -13.4)],
+        [(-1.5, 21.2, 0.2), (-1.8, 22.6, -3.8), (-2.0, 22.8, -8.0), (-1.8, 22.0, -11.2)],
+        [(1.5, 21.2, 0.2), (1.8, 22.6, -3.8), (2.0, 22.8, -8.0), (1.8, 22.0, -11.2)],
     ]
-    for origin, direction, length, r0, r1 in spikes:
-        g.stamp_spike(origin, direction, length, r0, r1, HAIR)
+    for lock in locks:
+        g.stamp_lock(lock, 1.75, 0.7, HAIR)
 
     return g, (0.0, 0.0, 0.0)
 
@@ -828,16 +874,15 @@ def sculpt_katana():
             p = start + axis * t
             g.fill_ellipsoid(p[0] + ox, p[1] + oy, p[2], radius, radius, radius, mat)
 
-    # Pommel
-    stamp_segment(0.00, 0.045, 1.7, TSUKA)
-    # Tsuka wrap with a readable diamond rhythm
-    stamp_segment(0.045, 0.30, 1.45, TSUKA)
-    # Gold tsuba, wide enough to read above the shoulder
-    stamp_segment(0.30, 0.345, 2.7, GOLD)
-    # Saya
-    stamp_segment(0.345, 0.96, 1.55, SAYA)
-    stamp_segment(0.96, 1.00, 1.2, SAYA)
-    stamp_segment(0.985, 1.00, 1.3, GOLD)
+    # Pommel at the high left-shoulder end.
+    stamp_segment(0.00, 0.05, 1.7, TSUKA)
+    # Wrapped hilt running down to the guard.
+    stamp_segment(0.05, 0.28, 1.45, TSUKA)
+    # Gold tsuba sits at the base of the wrap, above the left shoulder.
+    stamp_segment(0.28, 0.325, 2.85, GOLD)
+    # Dark saya continues from the guard down to the right hip.
+    stamp_segment(0.325, 1.00, 1.55, SAYA)
+    stamp_segment(0.97, 1.00, 1.15, SAYA)
     return g, (0.0, 0.0, 0.0)
 
 
