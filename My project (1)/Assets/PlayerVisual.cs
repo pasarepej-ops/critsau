@@ -27,9 +27,15 @@ public class PlayerVisual : MonoBehaviour
     const float EyeAboveNeck = 0.104545f;
     const float GroundY = 0f;
     const float TargetWorldHeight = 1.84f;
+    const float CrouchLeanDeg = 18f;
+    const float CrouchHipDrop = 0.15f;
+    const float CrouchKneeBend = 22f;
+    const float CrouchBlendSpeed = 14f;
 
     Transform visualRoot;
     Transform motionRoot;
+    Transform torso;
+    Transform katana;
     Transform headPivot;
     Transform leftArm;
     Transform rightArm;
@@ -48,10 +54,19 @@ public class PlayerVisual : MonoBehaviour
     Material bodyMaterial;
     float walkTime;
     float breathTime;
+    float crouchBlend;
+    float plantedVisualRootY;
+    bool crouchTarget;
     bool built;
     bool forcedHidden;
 
     public Transform CharacterRoot { get { return visualRoot; } }
+    public float CrouchBlend { get { return crouchBlend; } }
+
+    public void SetCrouching(bool crouching)
+    {
+        crouchTarget = crouching;
+    }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Bootstrap()
@@ -76,6 +91,9 @@ public class PlayerVisual : MonoBehaviour
         if (!built) return;
         if (playerCamera == null)
             playerCamera = GetComponent<PlayerCamera>();
+
+        if (movement != null)
+            crouchTarget = movement.IsCrouching;
 
         ApplyVisibility();
         Animate();
@@ -123,8 +141,9 @@ public class PlayerVisual : MonoBehaviour
         motionRoot = NewEmpty("MotionRoot", visualRoot).transform;
 
         AttachMesh("Torso", motionRoot, "Models/Player/PlayerTorso", new Vector3(0f, HipY, 0f), Quaternion.identity);
+        torso = motionRoot.Find("Torso");
 
-        Transform katana = NewEmpty("Katana", motionRoot).transform;
+        katana = NewEmpty("Katana", motionRoot).transform;
         katana.localPosition = new Vector3(0f, HipY, 0f);
         AttachMesh("KatanaMesh", katana, "Models/Player/PlayerKatana", Vector3.zero, Quaternion.identity);
 
@@ -183,6 +202,7 @@ public class PlayerVisual : MonoBehaviour
         float scaleY = Mathf.Max(0.0001f, transform.lossyScale.y);
         float desiredFeetLocalY = (GroundY - transform.position.y) / scaleY;
         visualRoot.localPosition = new Vector3(0f, desiredFeetLocalY - minY, 0f);
+        plantedVisualRootY = visualRoot.localPosition.y;
 
         if (playerCamera == null)
             playerCamera = GetComponent<PlayerCamera>();
@@ -418,9 +438,15 @@ public class PlayerVisual : MonoBehaviour
             planarSpeed = new Vector3(v.x, 0f, v.z).magnitude;
         }
 
+        float crouchT = 1f - Mathf.Exp(-CrouchBlendSpeed * Time.deltaTime);
+        crouchBlend = Mathf.Lerp(crouchBlend, crouchTarget ? 1f : 0f, crouchT);
+        if (Mathf.Abs(crouchBlend - (crouchTarget ? 1f : 0f)) < 0.001f)
+            crouchBlend = crouchTarget ? 1f : 0f;
+
         bool walking = planarSpeed > 0.15f && !Inventory.IsOpen;
+        float gait = walking ? Mathf.Lerp(1f, 0.55f, crouchBlend) : 1f;
         if (walking)
-            walkTime += Time.deltaTime * walkCycleSpeed * Mathf.Clamp(planarSpeed / 5f, 0.55f, 1.6f);
+            walkTime += Time.deltaTime * walkCycleSpeed * Mathf.Clamp(planarSpeed / 5f, 0.55f, 1.6f) * gait;
         else
             walkTime += Time.deltaTime * 1.6f;
 
@@ -428,27 +454,54 @@ public class PlayerVisual : MonoBehaviour
 
         float swing;
         if (walking)
-            swing = Mathf.Sin(walkTime) * walkSwing * Mathf.Clamp01(planarSpeed / 4.5f);
+            swing = Mathf.Sin(walkTime) * walkSwing * Mathf.Clamp01(planarSpeed / 4.5f) * gait;
         else
-            swing = Mathf.Sin(walkTime) * idleSway;
+            swing = Mathf.Sin(walkTime) * idleSway * Mathf.Lerp(1f, 0.35f, crouchBlend);
 
+        float lean = CrouchLeanDeg * crouchBlend;
+        float hipDrop = CrouchHipDrop * crouchBlend;
+        float knee = CrouchKneeBend * crouchBlend;
         float damp = 1f - Mathf.Exp(-12f * Time.deltaTime);
+
         if (leftArm != null)
-            leftArm.localRotation = Quaternion.Slerp(leftArm.localRotation, Quaternion.Euler(swing, 0f, 6f), damp);
+        {
+            leftArm.localPosition = new Vector3(-LeftShoulderX, ShoulderY - hipDrop, hipDrop * 0.35f);
+            leftArm.localRotation = Quaternion.Slerp(leftArm.localRotation, Quaternion.Euler(swing + lean * 0.35f, 0f, 6f), damp);
+        }
         if (rightArm != null)
-            rightArm.localRotation = Quaternion.Slerp(rightArm.localRotation, Quaternion.Euler(-swing, 0f, -6f), damp);
+        {
+            rightArm.localPosition = new Vector3(RightShoulderX, ShoulderY - hipDrop, hipDrop * 0.35f);
+            rightArm.localRotation = Quaternion.Slerp(rightArm.localRotation, Quaternion.Euler(-swing + lean * 0.35f, 0f, -6f), damp);
+        }
         if (leftLeg != null)
-            leftLeg.localRotation = Quaternion.Slerp(leftLeg.localRotation, Quaternion.Euler(-swing * 0.85f, 0f, 0f), damp);
+        {
+            leftLeg.localPosition = new Vector3(-LeftHipX, HipY - hipDrop, 0f);
+            leftLeg.localRotation = Quaternion.Slerp(leftLeg.localRotation, Quaternion.Euler(-swing * 0.85f + knee, 0f, 0f), damp);
+        }
         if (rightLeg != null)
-            rightLeg.localRotation = Quaternion.Slerp(rightLeg.localRotation, Quaternion.Euler(swing * 0.85f, 0f, 0f), damp);
+        {
+            rightLeg.localPosition = new Vector3(RightHipX, HipY - hipDrop, 0f);
+            rightLeg.localRotation = Quaternion.Slerp(rightLeg.localRotation, Quaternion.Euler(swing * 0.85f + knee, 0f, 0f), damp);
+        }
+
+        if (torso != null)
+        {
+            torso.localPosition = new Vector3(0f, HipY - hipDrop, 0f);
+            torso.localRotation = Quaternion.Slerp(torso.localRotation, Quaternion.Euler(lean, 0f, 0f), damp);
+        }
+        if (katana != null)
+        {
+            katana.localPosition = new Vector3(0f, HipY - hipDrop, 0f);
+            katana.localRotation = Quaternion.Slerp(katana.localRotation, Quaternion.Euler(lean, 0f, 0f), damp);
+        }
 
         float sway = walking
             ? Mathf.Sin(walkTime) * coatSway * Mathf.Clamp01(planarSpeed / 4.5f)
             : Mathf.Sin(breathTime * 0.85f) * 2.4f;
         float lift = walking ? Mathf.Abs(Mathf.Sin(walkTime)) * 3.5f : Mathf.Sin(breathTime) * 0.8f;
-        SwayCoat(coatBack, lift + Mathf.Abs(sway) * 0.15f, sway * 0.35f, damp);
-        SwayCoat(coatLeft, lift * 0.7f, sway * 0.55f - 2f, damp);
-        SwayCoat(coatRight, lift * 0.7f, sway * 0.55f + 2f, damp);
+        SwayCoat(coatBack, lean + lift + Mathf.Abs(sway) * 0.15f, sway * 0.35f, damp, hipDrop);
+        SwayCoat(coatLeft, lean + lift * 0.7f, sway * 0.55f - 2f, damp, hipDrop);
+        SwayCoat(coatRight, lean + lift * 0.7f, sway * 0.55f + 2f, damp, hipDrop);
 
         if (motionRoot != null)
         {
@@ -461,14 +514,59 @@ public class PlayerVisual : MonoBehaviour
         float pitch = movement != null ? movement.LookPitch : 0f;
         if (headPivot != null)
         {
-            Quaternion target = Quaternion.Euler(pitch, 0f, 0f);
+            headPivot.localPosition = new Vector3(0f, NeckY - hipDrop, hipDrop * 0.55f);
+            Quaternion target = Quaternion.Euler(pitch - lean * 0.55f, 0f, 0f);
             headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, target, 1f - Mathf.Exp(-14f * Time.deltaTime));
         }
+
+        KeepBootsPlanted();
     }
 
-    static void SwayCoat(Transform tail, float pitch, float roll, float damp)
+    void KeepBootsPlanted()
+    {
+        if (visualRoot == null) return;
+
+        visualRoot.localPosition = new Vector3(0f, plantedVisualRootY, 0f);
+        if (crouchBlend <= 0.001f)
+            return;
+
+        float minWorldY;
+        if (!TryMeasureBootMinWorldY(out minWorldY))
+            return;
+
+        float scaleY = Mathf.Max(0.0001f, transform.lossyScale.y);
+        visualRoot.localPosition = new Vector3(0f, plantedVisualRootY + (GroundY - minWorldY) / scaleY, 0f);
+    }
+
+    bool TryMeasureBootMinWorldY(out float minWorldY)
+    {
+        minWorldY = float.PositiveInfinity;
+        bool any = false;
+        Transform[] legs = { leftLeg, rightLeg };
+        for (int i = 0; i < legs.Length; i++)
+        {
+            if (legs[i] == null) continue;
+            MeshFilter[] filters = legs[i].GetComponentsInChildren<MeshFilter>(true);
+            for (int f = 0; f < filters.Length; f++)
+            {
+                MeshFilter filter = filters[f];
+                if (filter == null || filter.sharedMesh == null || !filter.sharedMesh.isReadable) continue;
+                Vector3[] verts = filter.sharedMesh.vertices;
+                for (int v = 0; v < verts.Length; v++)
+                {
+                    float y = filter.transform.TransformPoint(verts[v]).y;
+                    if (y < minWorldY) minWorldY = y;
+                    any = true;
+                }
+            }
+        }
+        return any;
+    }
+
+    static void SwayCoat(Transform tail, float pitch, float roll, float damp, float hipDrop)
     {
         if (tail == null) return;
+        tail.localPosition = new Vector3(0f, WaistY - hipDrop, 0f);
         Quaternion target = Quaternion.Euler(pitch, 0f, roll);
         tail.localRotation = Quaternion.Slerp(tail.localRotation, target, damp);
     }

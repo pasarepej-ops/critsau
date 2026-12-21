@@ -85,7 +85,18 @@ public class PlayerCamera : MonoBehaviour
 
     public Vector3 EyePosition
     {
-        get { return transform.TransformPoint(new Vector3(0f, eyeLocalY, 0f)); }
+        get
+        {
+            float dropLocal = 0f;
+            if (movement == null)
+                movement = GetComponent<PlayerMovement>();
+            if (movement != null)
+            {
+                float scaleY = Mathf.Max(0.0001f, Mathf.Abs(transform.lossyScale.y));
+                dropLocal = movement.CrouchEyeDropWorld / scaleY;
+            }
+            return transform.TransformPoint(new Vector3(0f, eyeLocalY - dropLocal, 0f));
+        }
     }
 
     public Quaternion AimRotation
