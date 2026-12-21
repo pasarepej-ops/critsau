@@ -72,8 +72,8 @@ public class BlockPlacer : MonoBehaviour
         RaycastHit hit;
         if (!TryAimHit(out hit)) return;
 
-        Vector3 placePos = hit.point + hit.normal * 0.5f;
-        placePos = new Vector3(Mathf.Round(placePos.x), Mathf.Round(placePos.y), Mathf.Round(placePos.z));
+        Vector3 placePos = GetPlacePosition(hit);
+        if (!CanPlaceAt(placePos)) return;
 
         Instantiate(prefab, placePos, Quaternion.identity);
 
@@ -160,6 +160,70 @@ public class BlockPlacer : MonoBehaviour
         if (col == null) return false;
         Transform t = col.transform;
         return t == transform || t.IsChildOf(transform);
+    }
+
+    // Integer X/Z centers, half-integer Y centers: first block on the y=0 plane
+    // occupies [0, 1] with center 0.5, then 1.5, 2.5, ...
+    public static Vector3 GetPlacePosition(RaycastHit hit)
+    {
+        Vector3 placePos;
+        if (hit.collider != null && hit.collider.CompareTag("Block"))
+        {
+            // Step one cell off the hit face from the block center so side-face
+            // edge hits cannot drift a full block up or down.
+            Vector3 center = hit.collider.bounds.center;
+            Vector3 n = hit.normal;
+            float ax = Mathf.Abs(n.x);
+            float ay = Mathf.Abs(n.y);
+            float az = Mathf.Abs(n.z);
+            Vector3 step = Vector3.zero;
+            if (ax >= ay && ax >= az)
+                step.x = Mathf.Sign(n.x);
+            else if (ay >= ax && ay >= az)
+                step.y = Mathf.Sign(n.y);
+            else
+                step.z = Mathf.Sign(n.z);
+            placePos = center + step;
+        }
+        else
+        {
+            placePos = hit.point + hit.normal * 0.5f;
+        }
+
+        placePos.x = SnapToInteger(placePos.x);
+        placePos.y = SnapToHalf(placePos.y);
+        placePos.z = SnapToInteger(placePos.z);
+        return placePos;
+    }
+
+    public static float SnapToInteger(float value)
+    {
+        return Mathf.Floor(value + 0.5f);
+    }
+
+    public static float SnapToHalf(float value)
+    {
+        return Mathf.Floor(value) + 0.5f;
+    }
+
+    bool CanPlaceAt(Vector3 placePos)
+    {
+        Collider[] overlaps = Physics.OverlapBox(
+            placePos,
+            new Vector3(0.45f, 0.45f, 0.45f),
+            Quaternion.identity,
+            Physics.DefaultRaycastLayers,
+            QueryTriggerInteraction.Ignore);
+
+        for (int i = 0; i < overlaps.Length; i++)
+        {
+            Collider col = overlaps[i];
+            if (col == null) continue;
+            if (IsOwnCollider(col)) return false;
+            if (col.CompareTag("Block")) return false;
+        }
+
+        return true;
     }
 
     public int GetSelectedBlock()
