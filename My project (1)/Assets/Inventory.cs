@@ -8,6 +8,12 @@ public class Inventory : MonoBehaviour
     public const int MainCols = 9;
     public const int MainSize = MainRows * MainCols;
     public const int TotalSlots = HotbarSize + MainSize;
+    public const int ArmorSize = 4;
+    public const int CraftingSize = 4;
+    public const int ArmorStart = TotalSlots;
+    public const int CraftingStart = ArmorStart + ArmorSize;
+    public const int OutputSlot = CraftingStart + CraftingSize;
+    public const int AllSlots = OutputSlot + 1;
 
     public static Inventory Instance { get; private set; }
     public static bool IsOpen { get; private set; }
@@ -55,8 +61,8 @@ public class Inventory : MonoBehaviour
 
         Instance = this;
         IsOpen = false;
-        prefabs = new GameObject[TotalSlots];
-        counts = new int[TotalSlots];
+        prefabs = new GameObject[AllSlots];
+        counts = new int[AllSlots];
         FillStarterStacks();
     }
 
@@ -147,6 +153,8 @@ public class Inventory : MonoBehaviour
     public void HandleSlotClick(int slot, bool rightClick)
     {
         if (!ValidSlot(slot)) return;
+        // Output stays a stub until recipes exist: never pick up or place here.
+        if (slot == OutputSlot) return;
 
         if (rightClick)
             RightClick(slot);
@@ -179,6 +187,30 @@ public class Inventory : MonoBehaviour
 
         DropHeldInWorld();
         ClearHeld();
+    }
+
+    // Crafting (and the unused output stub) never keep items after the window closes.
+    public void ReturnCraftingToInventory()
+    {
+        EnsureArrays();
+        for (int i = 0; i < CraftingSize; i++)
+            ReturnSlotToInventory(CraftingStart + i);
+        ReturnSlotToInventory(OutputSlot);
+    }
+
+    public static bool IsArmorSlot(int slot)
+    {
+        return slot >= ArmorStart && slot < ArmorStart + ArmorSize;
+    }
+
+    public static bool IsCraftingSlot(int slot)
+    {
+        return slot >= CraftingStart && slot < CraftingStart + CraftingSize;
+    }
+
+    public static bool IsOutputSlot(int slot)
+    {
+        return slot == OutputSlot;
     }
 
     public GameObject FindPrefabForBlock(GameObject instance)
@@ -387,6 +419,12 @@ public class Inventory : MonoBehaviour
     void DropHeldInWorld()
     {
         if (!HasHeld) return;
+        DropStackInWorld(heldPrefab, heldCount);
+    }
+
+    void DropStackInWorld(GameObject prefab, int count)
+    {
+        if (prefab == null || count <= 0) return;
 
         PlayerCamera playerCamera = GetComponent<PlayerCamera>();
         if (playerCamera == null)
@@ -399,8 +437,8 @@ public class Inventory : MonoBehaviour
             Transform dropFrom = Camera.main != null ? Camera.main.transform : transform;
             pos = dropFrom.position + dropFrom.forward * 1.5f;
         }
-        for (int i = 0; i < heldCount; i++)
-            Instantiate(heldPrefab, pos, Quaternion.identity);
+        for (int i = 0; i < count; i++)
+            Instantiate(prefab, pos, Quaternion.identity);
     }
 
     void SetSlot(int slot, GameObject prefab, int count)
@@ -419,7 +457,7 @@ public class Inventory : MonoBehaviour
 
     bool TryPlaceHeldInSlot(int slot)
     {
-        if (!HasHeld || !ValidSlot(slot)) return false;
+        if (!HasHeld || !ValidSlot(slot) || slot == OutputSlot) return false;
         if (GetPrefab(slot) != null) return false;
 
         SetSlot(slot, heldPrefab, heldCount);
@@ -434,18 +472,62 @@ public class Inventory : MonoBehaviour
         heldFromSlot = -1;
     }
 
+    void ReturnSlotToInventory(int slot)
+    {
+        if (!ValidSlot(slot)) return;
+
+        GameObject prefab = GetPrefab(slot);
+        int count = GetCount(slot);
+        if (prefab == null || count <= 0)
+        {
+            ClearSlot(slot);
+            return;
+        }
+
+        int left = TryAdd(prefab, count);
+        if (left <= 0)
+        {
+            ClearSlot(slot);
+            return;
+        }
+
+        counts[slot] = left;
+        DropStackInWorld(prefab, left);
+        ClearSlot(slot);
+    }
+
     bool ValidSlot(int slot)
     {
         EnsureArrays();
-        return slot >= 0 && slot < TotalSlots;
+        return slot >= 0 && slot < AllSlots;
     }
 
     void EnsureArrays()
     {
-        if (prefabs == null || prefabs.Length != TotalSlots)
-            prefabs = new GameObject[TotalSlots];
-        if (counts == null || counts.Length != TotalSlots)
-            counts = new int[TotalSlots];
+        if (prefabs == null || prefabs.Length != AllSlots)
+            prefabs = ResizePrefabs(prefabs, AllSlots);
+        if (counts == null || counts.Length != AllSlots)
+            counts = ResizeCounts(counts, AllSlots);
+    }
+
+    static GameObject[] ResizePrefabs(GameObject[] source, int size)
+    {
+        GameObject[] next = new GameObject[size];
+        if (source == null) return next;
+        int copy = Mathf.Min(source.Length, size);
+        for (int i = 0; i < copy; i++)
+            next[i] = source[i];
+        return next;
+    }
+
+    static int[] ResizeCounts(int[] source, int size)
+    {
+        int[] next = new int[size];
+        if (source == null) return next;
+        int copy = Mathf.Min(source.Length, size);
+        for (int i = 0; i < copy; i++)
+            next[i] = source[i];
+        return next;
     }
 
     static string CleanName(string name)

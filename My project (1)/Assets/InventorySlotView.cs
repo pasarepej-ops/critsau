@@ -29,7 +29,14 @@ public class InventorySlotView : MonoBehaviour, IPointerClickHandler
 
         if (icon != null)
         {
-            icon.color = filled ? Inventory.PrefabColor(prefab) : Inventory.PrefabColor(null);
+            if (filled)
+                icon.color = Inventory.PrefabColor(prefab);
+            else if (Inventory.IsArmorSlot(slotIndex))
+                icon.color = new Color(0.16f, 0.28f, 0.52f, 1f);
+            else if (Inventory.IsOutputSlot(slotIndex))
+                icon.color = new Color(0.18f, 0.18f, 0.16f, 1f);
+            else
+                icon.color = Inventory.PrefabColor(null);
             icon.enabled = true;
         }
 

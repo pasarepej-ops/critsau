@@ -20,6 +20,8 @@ public class PlayerVisual : MonoBehaviour
     float walkTime;
     bool built;
 
+    public Transform CharacterRoot { get { return visualRoot; } }
+
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Bootstrap()
     {
