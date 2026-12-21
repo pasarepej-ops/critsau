@@ -253,150 +253,232 @@ def generate_dirt():
 
 
 # ---------------------------------------------------------------------------
-# Stone — staggered ashlar courses, mortar, bevels, cracks
+# Stone — raw rough grainy rock, organic mineral patches, pits, fractures
 # ---------------------------------------------------------------------------
 
 STONE = {
-    "mortar_d": (40, 42, 46),
-    "mortar": (56, 58, 62),
-    "mortar_l": (72, 74, 78),
-    "slate_d": (76, 80, 86),
-    "slate": (96, 100, 106),
-    "slate_m": (114, 118, 124),
-    "slate_l": (134, 138, 144),
-    "spec": (166, 170, 174),
-    "cool_d": (68, 76, 84),
-    "cool": (88, 96, 104),
-    "cool_l": (122, 130, 138),
-    "warm_d": (84, 80, 76),
-    "warm": (106, 102, 96),
-    "warm_l": (138, 132, 124),
-    "crack": (34, 36, 40),
-    "pit": (62, 64, 68),
+    "void": (38, 40, 44),
+    "shadow": (58, 62, 68),
+    "slate_d": (74, 80, 88),
+    "slate": (94, 100, 108),
+    "slate_m": (112, 118, 126),
+    "slate_l": (136, 142, 150),
+    "neutral_d": (86, 86, 84),
+    "neutral": (108, 108, 106),
+    "neutral_m": (124, 124, 120),
+    "neutral_l": (142, 142, 136),
+    "highlight": (168, 172, 176),
+    "speck_d": (66, 68, 72),
+    "speck_l": (156, 158, 160),
+    "pit": (50, 52, 56),
+    "crack": (32, 34, 38),
 }
 
-# Mortar columns for each 16px course. Stones occupy the spans between cuts.
-STONE_CUTS = [
-    [0, 22, 43],
-    [11, 32, 53],
-    [5, 27, 48],
-    [16, 38, 58],
+# Organic mineral blobs: (cx, cy, rx, ry, angle, family).
+# Families pick cool slate vs weathered neutral so the rock reads as mixed grain.
+STONE_PATCHES = [
+    (9, 7, 10, 7, 0.55, "cool"),
+    (28, 5, 9, 6, -0.35, "neutral"),
+    (48, 9, 11, 7, 0.80, "cool"),
+    (62, 16, 8, 6, -0.70, "neutral"),
+    (16, 20, 9, 7, 0.25, "neutral"),
+    (36, 18, 10, 7, -0.50, "cool"),
+    (54, 24, 8, 6, 0.40, "neutral"),
+    (4, 32, 8, 7, -0.20, "cool"),
+    (22, 34, 11, 7, 0.65, "cool"),
+    (42, 32, 9, 6, -0.45, "neutral"),
+    (58, 38, 9, 7, 0.30, "cool"),
+    (12, 48, 10, 7, -0.60, "neutral"),
+    (32, 50, 9, 6, 0.50, "cool"),
+    (50, 52, 10, 7, -0.25, "neutral"),
+    (2, 14, 7, 5, 0.90, "neutral"),
+    (40, 62, 9, 6, 0.15, "cool"),
+    (61, 56, 7, 5, -0.80, "neutral"),
+    (24, 62, 8, 5, 0.35, "cool"),
 ]
+
+
+def fade(t):
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+
+
+def hash_unit(x, y, salt):
+    return hash2(x, y, salt) / 4294967295.0
+
+
+def periodic_noise(x, y, freq, salt):
+    """Seamless value noise. `freq` is the lattice count across the 64px tile."""
+    fx = (float(x) * freq) / float(GRID)
+    fy = (float(y) * freq) / float(GRID)
+    x0 = int(np.floor(fx))
+    y0 = int(np.floor(fy))
+    tx = fade(fx - x0)
+    ty = fade(fy - y0)
+    x0 %= freq
+    y0 %= freq
+    x1 = (x0 + 1) % freq
+    y1 = (y0 + 1) % freq
+    v00 = hash_unit(x0, y0, salt)
+    v10 = hash_unit(x1, y0, salt)
+    v01 = hash_unit(x0, y1, salt)
+    v11 = hash_unit(x1, y1, salt)
+    a = v00 + (v10 - v00) * tx
+    b = v01 + (v11 - v01) * tx
+    return a + (b - a) * ty
+
+
+def stone_fbm(x, y, salt):
+    n = 0.0
+    amp = 1.0
+    total = 0.0
+    freq = 4
+    for octave in range(4):
+        n += amp * periodic_noise(x, y, freq, salt + octave * 17)
+        total += amp
+        amp *= 0.52
+        freq *= 2
+    return n / total
+
+
+def wrapped_signed_delta(a, b):
+    d = (int(a) - int(b) + GRID // 2) % GRID - GRID // 2
+    return d
 
 
 def generate_stone():
     pal = STONE
     img = np.zeros((GRID, GRID, 3), dtype=np.uint8)
-    fill(img, pal["mortar"])
-    variants = [
-        (pal["slate_d"], pal["slate"], pal["slate_m"], pal["slate_l"], pal["spec"]),
-        (pal["cool_d"], pal["cool"], pal["slate"], pal["cool_l"], pal["spec"]),
-        (pal["warm_d"], pal["warm"], pal["slate_m"], pal["warm_l"], pal["spec"]),
-        (pal["slate_d"], pal["cool"], pal["slate_m"], pal["slate_l"], pal["spec"]),
+
+    height = np.zeros((GRID, GRID), dtype=np.float32)
+    family = np.zeros((GRID, GRID), dtype=np.int8)  # 0 cool slate, 1 weathered neutral
+
+    # Large wrapped mineral field so patches stay organic across tile edges.
+    for y in range(GRID):
+        for x in range(GRID):
+            warp_x = x + 7.5 * (periodic_noise(x, y, 4, 11) - 0.5)
+            warp_y = y + 7.5 * (periodic_noise(x, y, 4, 19) - 0.5)
+            n = stone_fbm(warp_x, warp_y, 29)
+            height[y, x] = 0.28 + 0.34 * n
+            family[y, x] = 1 if periodic_noise(warp_x, warp_y, 5, 41) > 0.52 else 0
+
+    for cx, cy, rx, ry, angle, kind in STONE_PATCHES:
+        ca = float(np.cos(angle))
+        sa = float(np.sin(angle))
+        for y in range(GRID):
+            for x in range(GRID):
+                dx = wrapped_signed_delta(x, cx)
+                dy = wrapped_signed_delta(y, cy)
+                lx = (dx * ca + dy * sa) / float(rx)
+                ly = (-dx * sa + dy * ca) / float(ry)
+                jag = ((hash2(x, y, cx * 3 + cy) % 7) - 3) * 0.035
+                d = lx * lx + ly * ly + jag
+                if d >= 1.0:
+                    continue
+                h = (1.0 - d) ** 1.20
+                if h > height[y, x] - 0.18:
+                    height[y, x] = max(height[y, x], 0.22 + 0.70 * h)
+                    if h > 0.28:
+                        family[y, x] = 0 if kind == "cool" else 1
+
+    cool_tones = [
+        pal["shadow"],
+        pal["slate_d"],
+        pal["slate"],
+        pal["slate_m"],
+        pal["slate_l"],
+        pal["highlight"],
+    ]
+    neutral_tones = [
+        pal["shadow"],
+        pal["neutral_d"],
+        pal["neutral"],
+        pal["neutral_m"],
+        pal["neutral_l"],
+        pal["highlight"],
     ]
 
-    course_h = 16
-    for row, cuts in enumerate(STONE_CUTS):
-        y0 = row * course_h
-        ordered = sorted(cuts)
-        spans = []
-        for i, start in enumerate(ordered):
-            end = ordered[(i + 1) % len(ordered)]
-            if end > start:
-                xs = list(range(start + 1, end))
-            else:
-                xs = list(range(start + 1, GRID)) + list(range(0, end))
-            spans.append(xs)
-
-        for stone_i, xs in enumerate(spans):
-            tones = variants[(row * 2 + stone_i) % 4]
-            _paint_stone_span(img, xs, y0, course_h, tones, pal, row, stone_i)
-
-        for x in ordered:
-            for dy in range(course_h):
-                put(img, x, y0 + dy, pal["mortar_d"] if dy == course_h - 1 else pal["mortar"])
+    for y in range(GRID):
         for x in range(GRID):
-            put(img, x, y0, pal["mortar"])
-            put(img, x, y0 + course_h - 1, pal["mortar_d"])
+            h = float(height[y, x])
+            hx = height[y, wrap(x + 1)] - height[y, wrap(x - 1)]
+            hy = height[wrap(y + 1), x] - height[wrap(y - 1), x]
+            shade = 0.38 + 0.52 * h - 0.38 * hx - 0.46 * hy
+            shade = float(np.clip(shade, 0.0, 0.999))
+            tones = cool_tones if family[y, x] == 0 else neutral_tones
+            idx = shade * (len(tones) - 1)
+            i0 = int(idx)
+            i1 = min(i0 + 1, len(tones) - 1)
+            frac = idx - i0
+            img[y, x] = tones[i1] if frac > 0.40 + 0.12 * bayer(x, y) else tones[i0]
+            if h < 0.26:
+                img[y, x] = pal["void"] if bayer(x, y) == 0 else pal["shadow"]
+
+    # Fine grainy speckles so the surface reads as rough rock, not smooth fill.
+    for y in range(GRID):
+        for x in range(GRID):
+            n = hash2(x, y, 71) % 13
+            if n == 0:
+                img[y, x] = pal["speck_d"]
+            elif n == 1:
+                img[y, x] = pal["speck_l"]
+            elif n == 2 and hash2(x, y, 73) % 2 == 0:
+                img[y, x] = pal["slate_d"] if family[y, x] == 0 else pal["neutral_d"]
 
     pits = [
-        (8, 6),
-        (30, 4),
-        (50, 8),
-        (4, 20),
-        (20, 23),
-        (41, 19),
-        (60, 22),
-        (14, 36),
-        (35, 39),
-        (55, 35),
-        (9, 52),
-        (26, 55),
-        (46, 50),
-        (62, 54),
+        (7, 11, 1),
+        (25, 8, 2),
+        (46, 6, 1),
+        (59, 14, 1),
+        (14, 23, 2),
+        (33, 21, 1),
+        (51, 27, 2),
+        (3, 35, 1),
+        (21, 38, 1),
+        (39, 36, 2),
+        (56, 41, 1),
+        (11, 51, 2),
+        (29, 54, 1),
+        (47, 49, 2),
+        (62, 53, 1),
+        (18, 61, 1),
+        (37, 4, 1),
+        (8, 42, 1),
     ]
-    mortar = {pal["mortar"], pal["mortar_d"], pal["mortar_l"]}
-    for x, y in pits:
-        if get(img, x, y) not in mortar:
-            put(img, x, y, pal["pit"])
+    for cx, cy, r in pits:
+        for dy in range(-r, r + 1):
+            for dx in range(-r, r + 1):
+                if dx * dx + dy * dy > r * r + (0 if r == 1 else 1):
+                    continue
+                if hash2(cx + dx, cy + dy, 83) % 5 == 0 and r > 1:
+                    continue
+                if dy < 0 or (dy == 0 and dx < 0):
+                    color = pal["slate_l"] if hash2(cx, cy, 89) % 2 == 0 else pal["neutral_l"]
+                elif dy > 0:
+                    color = pal["pit"]
+                else:
+                    color = pal["shadow"]
+                put(img, cx + dx, cy + dy, color)
+        put(img, cx, cy, pal["void"])
+        put(img, cx, cy + r, pal["pit"])
 
-    cracks = [
-        [(14, 3), (15, 4), (15, 5), (16, 6)],
-        [(40, 18), (41, 19), (41, 20), (42, 21), (42, 22)],
-        [(20, 34), (21, 35), (21, 36), (22, 37)],
-        [(8, 49), (9, 50), (9, 51), (10, 52), (10, 53)],
-        [(54, 7), (55, 8), (55, 9)],
-        [(33, 52), (34, 53), (35, 53), (35, 54)],
+    # Two subtle organic diagonal micro-fractures. Paths wrap so tiling stays seamless.
+    fractures = [
+        [(5, 16), (6, 17), (7, 17), (8, 18), (9, 19), (10, 19), (11, 20), (12, 21), (13, 21)],
+        [(41, 37), (42, 38), (43, 38), (44, 39), (45, 40), (46, 40), (47, 41), (48, 42), (49, 42), (50, 43)],
     ]
-    for path in cracks:
-        for x, y in path:
-            if get(img, x, y) not in mortar:
-                put(img, x, y, pal["crack"])
+    for path in fractures:
+        for i, (x, y) in enumerate(path):
+            put(img, x, y, pal["crack"])
+            if i % 3 == 1:
+                put(img, x, y + 1, pal["shadow"])
+            if i % 4 == 0:
+                put(img, x + 1, y, pal["pit"])
 
     return img
 
 
-def _paint_stone_span(img, xs, y0, height, tones, pal, row, stone_i):
-    dark, mid, mid2, light, spec = tones
-    if not xs:
-        return
-    inner_ys = list(range(1, height - 1))
-    for yi, dy in enumerate(inner_ys):
-        y = y0 + dy
-        for xi, x in enumerate(xs):
-            cell = hash2(xs[0] + 3, y0 + stone_i, 29) % 3
-            base = mid if cell != 1 else mid2
-            g = hash2(wrap(x) // 2, wrap(y) // 2, 41 + row) % 8
-            if g == 0:
-                base = dark
-            elif g == 7:
-                base = light
-            # Bevels.
-            if yi == 0:
-                base = light
-            elif yi == 1:
-                base = mix(light, mid, 0.40)
-            elif yi == len(inner_ys) - 1:
-                base = dark
-            if xi == 0 and yi > 1:
-                base = mix(light, base, 0.35)
-            if xi == len(xs) - 1:
-                base = dark
-            put(img, x, y, base)
-
-    # Specular nicks on the top inner edge.
-    top_y = y0 + 1
-    for xi, x in enumerate(xs):
-        if xi == 0 or (xi + stone_i + row) % 4 == 0:
-            put(img, x, top_y, spec)
-
-    if len(xs) > 7 and (stone_i + row) % 2 == 0:
-        put(img, xs[3], y0 + 5, dark)
-        put(img, xs[4], y0 + 5, pal["pit"])
-
-
 # ---------------------------------------------------------------------------
-# Wood — oak planks, staggered seams, grain, knots, nails
+# Wood — oak planks, staggered seams, grain, knots
 # ---------------------------------------------------------------------------
 
 WOOD = {
@@ -413,9 +495,6 @@ WOOD = {
     "knot_d": (52, 30, 16),
     "knot": (76, 44, 24),
     "knot_l": (110, 68, 36),
-    "nail_d": (60, 58, 56),
-    "nail": (106, 102, 96),
-    "nail_l": (154, 150, 142),
 }
 
 
@@ -466,13 +545,6 @@ def generate_wood():
                 put(img, sx + 1, y0 + dy, pal["dark"])
             put(img, sx, y0 + 1, pal["groove"])
             put(img, sx + 1, y0 + 1, pal["groove"])
-
-            nx = sx + 3
-            for ny in (y0 + 4, y0 + 11):
-                put(img, nx, ny, pal["nail"])
-                put(img, nx + 1, ny, pal["nail_d"])
-                put(img, nx, ny + 1, pal["nail_d"])
-                put(img, nx, ny - 1, pal["nail_l"])
 
     knots = [
         (12, 7, 3),
