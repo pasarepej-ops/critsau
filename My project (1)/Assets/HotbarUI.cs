@@ -17,7 +17,11 @@ public class HotbarUI : MonoBehaviour
     RectTransform bar;
     RectTransform[] slotRects;
     Image[] icons;
+    Image[] slotHits;
     Outline[] slotOutlines;
+    Text[] nameLabels;
+    Text[] countLabels;
+    InventorySlotView[] slotViews;
     Font font;
     bool built;
 
@@ -28,6 +32,7 @@ public class HotbarUI : MonoBehaviour
         Build();
         Layout();
         UpdateSelection();
+        RefreshSlots();
     }
 
     void Update()
@@ -35,6 +40,8 @@ public class HotbarUI : MonoBehaviour
         if (!built) return;
         Layout();
         UpdateSelection();
+        RefreshSlots();
+        UpdateSlotRaycasts();
     }
 
     // Панель і слоти збираються тут, в інспекторі нічого чіпати не треба.
@@ -59,7 +66,11 @@ public class HotbarUI : MonoBehaviour
         slots = new Image[count];
         slotRects = new RectTransform[count];
         icons = new Image[count];
+        slotHits = new Image[count];
         slotOutlines = new Outline[count];
+        nameLabels = new Text[count];
+        countLabels = new Text[count];
+        slotViews = new InventorySlotView[count];
 
         float width = BarWidth(count);
         for (int i = 0; i < count; i++)
@@ -73,6 +84,11 @@ public class HotbarUI : MonoBehaviour
             float x = -width * 0.5f + Pad + SlotSize * 0.5f + i * (SlotSize + SlotGap);
             slotRt.anchoredPosition = new Vector2(x, 0f);
             slotRects[i] = slotRt;
+
+            Image hit = slotGo.AddComponent<Image>();
+            hit.color = new Color(1f, 1f, 1f, 0.01f);
+            hit.raycastTarget = false;
+            slotHits[i] = hit;
 
             GameObject frameGo = NewUi("Frame", slotGo.transform);
             Stretch(frameGo.GetComponent<RectTransform>());
@@ -91,18 +107,18 @@ public class HotbarUI : MonoBehaviour
             Stretch(iconGo.GetComponent<RectTransform>());
             Image icon = iconGo.AddComponent<Image>();
             icon.raycastTarget = false;
-
-            GameObject prefab = blockPlacer != null ? blockPlacer.GetPrefabForSlot(i) : null;
-            icon.color = BlockColor(prefab);
             icons[i] = icon;
 
             if (font != null)
             {
                 MakeText(slotGo.transform, (i + 1).ToString(), 15, TextAnchor.UpperLeft, true);
-                string label = BlockLabel(prefab);
-                if (label.Length > 0)
-                    MakeText(slotGo.transform, label, 12, TextAnchor.LowerCenter, false);
+                nameLabels[i] = MakeSlotLabel(slotGo.transform, "Name", 12, TextAnchor.LowerCenter, false);
+                countLabels[i] = MakeSlotLabel(slotGo.transform, "Count", 13, TextAnchor.LowerRight, true);
             }
+
+            InventorySlotView view = slotGo.AddComponent<InventorySlotView>();
+            view.Bind(i, frame, icon, nameLabels[i], countLabels[i]);
+            slotViews[i] = view;
         }
 
         built = true;
@@ -165,47 +181,32 @@ public class HotbarUI : MonoBehaviour
         }
     }
 
+    void RefreshSlots()
+    {
+        if (!built || slotViews == null) return;
+
+        for (int i = 0; i < slotViews.Length; i++)
+        {
+            if (slotViews[i] != null)
+                slotViews[i].Refresh();
+        }
+    }
+
+    void UpdateSlotRaycasts()
+    {
+        if (slotHits == null) return;
+        bool open = Inventory.IsOpen;
+        for (int i = 0; i < slotHits.Length; i++)
+        {
+            if (slotHits[i] != null)
+                slotHits[i].raycastTarget = open;
+        }
+    }
+
     float BarWidth(int count)
     {
         if (count < 1) count = 1;
         return Pad * 2f + count * SlotSize + (count - 1) * SlotGap;
-    }
-
-    // Колір з матеріалу префаба (URP _BaseColor), інакше темна порожня клітинка.
-    Color BlockColor(GameObject prefab)
-    {
-        Color empty = new Color(0.14f, 0.14f, 0.15f, 1f);
-        if (prefab == null) return empty;
-
-        Renderer renderer = prefab.GetComponent<Renderer>();
-        if (renderer == null || renderer.sharedMaterial == null) return empty;
-
-        Material mat = renderer.sharedMaterial;
-        Color c;
-        if (mat.HasProperty("_BaseColor"))
-            c = mat.GetColor("_BaseColor");
-        else if (mat.HasProperty("_Color"))
-            c = mat.GetColor("_Color");
-        else
-            return empty;
-
-        c.a = 1f;
-        return c;
-    }
-
-    string BlockLabel(GameObject prefab)
-    {
-        if (prefab == null) return "";
-
-        Renderer renderer = prefab.GetComponent<Renderer>();
-        if (renderer != null && renderer.sharedMaterial != null && renderer.sharedMaterial.name.Length > 0)
-            return renderer.sharedMaterial.name;
-
-        string name = prefab.name;
-        const string suffix = "Block";
-        if (name.EndsWith(suffix) && name.Length > suffix.Length)
-            name = name.Substring(0, name.Length - suffix.Length);
-        return name;
     }
 
     GameObject NewUi(string name, Transform parent)
@@ -261,5 +262,44 @@ public class HotbarUI : MonoBehaviour
             rt.sizeDelta = new Vector2(-8f, 16f);
             rt.anchoredPosition = new Vector2(0f, 3f);
         }
+    }
+
+    Text MakeSlotLabel(Transform parent, string name, int fontSize, TextAnchor align, bool count)
+    {
+        GameObject go = NewUi(name, parent);
+        Text text = go.AddComponent<Text>();
+        text.font = font;
+        text.text = "";
+        text.fontSize = fontSize;
+        text.fontStyle = FontStyle.Bold;
+        text.alignment = align;
+        text.color = Color.white;
+        text.raycastTarget = false;
+        text.supportRichText = false;
+        text.horizontalOverflow = HorizontalWrapMode.Overflow;
+        text.verticalOverflow = VerticalWrapMode.Overflow;
+
+        Outline shadow = go.AddComponent<Outline>();
+        shadow.effectColor = new Color(0f, 0f, 0f, 0.95f);
+        shadow.effectDistance = new Vector2(1f, -1f);
+
+        RectTransform rt = text.rectTransform;
+        if (count)
+        {
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(1f, 0f);
+            rt.pivot = new Vector2(1f, 0f);
+            rt.sizeDelta = new Vector2(-8f, 16f);
+            rt.anchoredPosition = new Vector2(-4f, 3f);
+        }
+        else
+        {
+            rt.anchorMin = new Vector2(0f, 0.5f);
+            rt.anchorMax = new Vector2(1f, 0.5f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(-8f, 16f);
+            rt.anchoredPosition = new Vector2(0f, 0f);
+        }
+        return text;
     }
 }

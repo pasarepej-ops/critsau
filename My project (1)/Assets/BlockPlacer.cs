@@ -22,6 +22,8 @@ public class BlockPlacer : MonoBehaviour
             }
         }
 
+        if (Inventory.IsOpen) return;
+
         // Коліщатко: вгору — слот лівіше, вниз — правіше, з зацикленням.
         if (!pickedByKey)
         {
@@ -63,8 +65,7 @@ public class BlockPlacer : MonoBehaviour
 
     void PlaceBlock()
     {
-        // Порожній слот (немає префаба) нічого не ставить.
-        GameObject prefab = GetPrefabForSlot(selectedBlock);
+        GameObject prefab = GetSelectedPrefab();
         if (prefab == null) return;
 
         Camera cam = Camera.main;
@@ -79,6 +80,9 @@ public class BlockPlacer : MonoBehaviour
             placePos = new Vector3(Mathf.Round(placePos.x), Mathf.Round(placePos.y), Mathf.Round(placePos.z));
 
             Instantiate(prefab, placePos, Quaternion.identity);
+
+            if (Inventory.Instance != null)
+                Inventory.Instance.ConsumeHotbar(selectedBlock, 1);
         }
     }
 
@@ -94,7 +98,17 @@ public class BlockPlacer : MonoBehaviour
         {
             if (hit.collider.gameObject.CompareTag("Block"))
             {
-                Destroy(hit.collider.gameObject);
+                GameObject broken = hit.collider.gameObject;
+                Inventory inventory = Inventory.Instance;
+                GameObject prefab = inventory != null ? inventory.FindPrefabForBlock(broken) : null;
+
+                if (inventory != null && prefab != null && !inventory.CanAdd(prefab, 1))
+                    return;
+
+                if (inventory != null && prefab != null)
+                    inventory.TryAdd(prefab, 1);
+
+                Destroy(broken);
             }
         }
     }
@@ -106,8 +120,22 @@ public class BlockPlacer : MonoBehaviour
 
     public GameObject GetPrefabForSlot(int index)
     {
+        if (Inventory.Instance != null)
+            return Inventory.Instance.GetHotbarPrefab(index);
+
         if (blockPrefabs == null) return null;
         if (index < 0 || index >= blockPrefabs.Length) return null;
         return blockPrefabs[index];
+    }
+
+    GameObject GetSelectedPrefab()
+    {
+        if (Inventory.Instance != null)
+        {
+            if (Inventory.Instance.GetHotbarCount(selectedBlock) <= 0) return null;
+            return Inventory.Instance.GetHotbarPrefab(selectedBlock);
+        }
+
+        return GetPrefabForSlot(selectedBlock);
     }
 }

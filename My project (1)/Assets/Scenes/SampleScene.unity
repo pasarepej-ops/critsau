@@ -470,6 +470,7 @@ GameObject:
   - component: {fileID: 507095617}
   - component: {fileID: 507095616}
   - component: {fileID: 507095615}
+  - component: {fileID: 507095619}
   m_Layer: 5
   m_Name: UI
   m_TagString: Untagged
@@ -517,6 +518,20 @@ MonoBehaviour:
   m_DefaultSpriteDPI: 96
   m_DynamicPixelsPerUnit: 1
   m_PresetInfoIsWorld: 0
+--- !u!114 &507095619
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 507095614}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f5b8f66d6d3d4ffe9362b0d4830435f8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::InventoryUI
+  inventoryKey: 101
+  closeKey: 27
 --- !u!223 &507095617
 Canvas:
   m_ObjectHideFlags: 0
@@ -906,6 +921,7 @@ GameObject:
   - component: {fileID: 1411665699}
   - component: {fileID: 1411665700}
   - component: {fileID: 1411665701}
+  - component: {fileID: 1411665702}
   m_Layer: 0
   m_Name: Player
   m_TagString: Untagged
@@ -986,6 +1002,19 @@ MonoBehaviour:
   - {fileID: 2016000306854859308, guid: b9302432ce0d0594dadd15e8c37e565a, type: 3}
   - {fileID: 2016000306854859308, guid: c164f3ad722adca4c8d12acaffc28763, type: 3}
   placeDistance: 5
+--- !u!114 &1411665702
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1411665694}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e87a92109c6041d1bf0c47a50d9e98be, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Inventory
+  maxStackSize: 64
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0
