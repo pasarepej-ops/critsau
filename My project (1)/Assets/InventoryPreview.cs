@@ -98,6 +98,16 @@ public class InventoryPreview : MonoBehaviour
         previewLight.cullingMask = 1 << PreviewLayer;
         previewLight.shadows = LightShadows.None;
 
+        GameObject fillGo = new GameObject("InventoryPreviewFill");
+        fillGo.transform.SetParent(stage, false);
+        fillGo.transform.localRotation = Quaternion.Euler(10f, 18f, 0f);
+        Light previewFill = fillGo.AddComponent<Light>();
+        previewFill.type = LightType.Directional;
+        previewFill.color = new Color(0.74f, 0.82f, 0.96f, 1f);
+        previewFill.intensity = 0.48f;
+        previewFill.cullingMask = 1 << PreviewLayer;
+        previewFill.shadows = LightShadows.None;
+
         renderTexture = new RenderTexture(TextureWidth, TextureHeight, 16, RenderTextureFormat.ARGB32);
         renderTexture.name = "InventoryPreviewRT";
         renderTexture.antiAliasing = 2;
@@ -105,8 +115,8 @@ public class InventoryPreview : MonoBehaviour
 
         GameObject cameraGo = new GameObject("InventoryPreviewCamera");
         cameraGo.transform.SetParent(stage, false);
-        cameraGo.transform.localPosition = new Vector3(0f, 0.12f, 2.35f);
-        cameraGo.transform.localRotation = Quaternion.Euler(6f, 180f, 0f);
+        cameraGo.transform.localPosition = new Vector3(0f, 0.02f, 2.42f);
+        cameraGo.transform.localRotation = Quaternion.Euler(4f, 180f, 0f);
         cameraGo.tag = "Untagged";
         cameraGo.layer = PreviewLayer;
 
@@ -116,7 +126,7 @@ public class InventoryPreview : MonoBehaviour
         previewCamera.backgroundColor = new Color(0.10f, 0.11f, 0.13f, 1f);
         previewCamera.cullingMask = 1 << PreviewLayer;
         previewCamera.orthographic = true;
-        previewCamera.orthographicSize = 1.12f;
+        previewCamera.orthographicSize = 1.18f;
         previewCamera.nearClipPlane = 0.05f;
         previewCamera.farClipPlane = 6f;
         previewCamera.depth = -20f;
@@ -160,6 +170,8 @@ public class InventoryPreview : MonoBehaviour
 
         if (cloneRoot == null || sourceRoot != root)
             RebuildClone(root);
+        else
+            SetLayerRecursively(cloneRoot, PreviewLayer);
 
         ShowFallback(false);
         if (targetImage != null)
@@ -191,6 +203,7 @@ public class InventoryPreview : MonoBehaviour
     {
         if (sourceRoot == null || cloneRoot == null) return;
         CopyLocalPose(sourceRoot, cloneRoot, true);
+        SetLayerRecursively(cloneRoot, PreviewLayer);
         PrepareCloneRenderers(cloneRoot);
     }
 
