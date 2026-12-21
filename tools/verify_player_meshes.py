@@ -289,6 +289,50 @@ def main():
     if abs(feet_world) > 1e-3:
         errors.append(f"boot soles are not on y=0 (feet={feet_world:.4f})")
 
+    # The chin, mouth, and lower face must live on PlayerHead. A torso face
+    # above the neck pivot is the split that hinged the jaw open in crouch.
+    def is_skin_col(col):
+        return int(col[0]) > 140 and int(col[1]) > 100 and int(col[2]) > 80 and int(col[0]) > int(col[2])
+
+    torso_face_skin = 0
+    torso_above_neck = 0
+    tverts, tuvs, tnorms, tfaces = meshes["PlayerTorso"]
+    for face in tfaces:
+        cy = float(tverts[[face[0][0], face[1][0], face[2][0]], 1].mean())
+        if cy > neck_y + 0.002:
+            torso_above_neck += 1
+        n = tnorms[face[0][2]]
+        if n[2] > 0.5 and cy > neck_y - 0.01:
+            col = uv_pixel(float(tuvs[face[0][1]][0]), float(tuvs[face[0][1]][1]), skin)[2]
+            if is_skin_col(col):
+                torso_face_skin += 1
+    if torso_above_neck:
+        errors.append(f"PlayerTorso still has {torso_above_neck} faces above NeckY {neck_y:.5f}")
+    if torso_face_skin:
+        errors.append(f"PlayerTorso still carries {torso_face_skin} skin faces at the chin/face")
+    if float(tverts[:, 1].max()) > neck_y + 0.002:
+        errors.append(
+            f"PlayerTorso max Y {float(tverts[:, 1].max()):.5f} rises above the neck pivot {neck_y:.5f}"
+        )
+
+    head_chin_skin = 0
+    hverts, huvs, hnorms, hfaces = meshes["PlayerHead"]
+    for face in hfaces:
+        n = hnorms[face[0][2]]
+        if n[2] <= 0.5:
+            continue
+        cy = float(hverts[[face[0][0], face[1][0], face[2][0]], 1].mean()) + neck_y
+        if neck_y - 0.01 <= cy <= neck_y + 0.08:
+            col = uv_pixel(float(huvs[face[0][1]][0]), float(huvs[face[0][1]][1]), skin)[2]
+            if is_skin_col(col):
+                head_chin_skin += 1
+    print(f"head chin/lower-face skin faces: {head_chin_skin}")
+    print(f"torso faces above NeckY: {torso_above_neck}")
+    if head_chin_skin < 8:
+        errors.append(f"PlayerHead is missing the chin/lower face ({head_chin_skin} skin faces)")
+    if float(hverts[:, 1].min()) > -0.01:
+        errors.append("PlayerHead has no neck plug below the chin pivot")
+
     print(f"total faces={total_faces} uv_samples={total_uv}")
     if errors:
         print("FAILED:")

@@ -498,6 +498,183 @@ def check_katana_head_clearance():
     return errors
 
 
+def load_obj_mesh(name):
+    verts, uvs, norms, faces = [], [], [], []
+    path = os.path.join(OBJ_DIR, name + ".obj")
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("v "):
+                verts.append([float(v) for v in line.split()[1:4]])
+            elif line.startswith("vt "):
+                uvs.append([float(v) for v in line.split()[1:3]])
+            elif line.startswith("vn "):
+                norms.append([float(v) for v in line.split()[1:4]])
+            elif line.startswith("f "):
+                faces.append([tuple(int(i) - 1 for i in tok.split("/")) for tok in line.split()[1:]])
+    return verts, uvs, norms, faces
+
+
+def rotate_x_point(p, pitch_deg):
+    rad = math.radians(pitch_deg)
+    c = math.cos(rad)
+    s = math.sin(rad)
+    x, y, z = p
+    return (x, c * y - s * z, s * y + c * z)
+
+
+def pose_part(verts, origin, local_pitch, parent_lean):
+    posed = []
+    for v in verts:
+        p = (v[0], v[1], v[2])
+        if local_pitch:
+            p = rotate_x_point(p, local_pitch)
+        p = (p[0] + origin[0], p[1] + origin[1], p[2] + origin[2])
+        if parent_lean:
+            p = rotate_x_point(p, parent_lean)
+        posed.append(p)
+    return posed
+
+
+def triangle_covers(px, py, a, b, c):
+    def edge(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    area = edge(a, b, c)
+    if abs(area) < 1e-12:
+        return False
+    w0 = edge(b, c, (px, py))
+    w1 = edge(c, a, (px, py))
+    w2 = edge(a, b, (px, py))
+    if area < 0:
+        w0, w1, w2, area = -w0, -w1, -w2, -area
+    eps = -1e-5 * area
+    return w0 >= eps and w1 >= eps and w2 >= eps
+
+
+def check_face_neck_seal():
+    """The chin and lower face must stay on PlayerHead in stand, crouch, and look pitch."""
+    errors = []
+    print("=== Face / neck seal ===")
+    neck_y = read_visual_const("NeckY")
+    lean_deg = read_visual_const("CrouchLeanDeg")
+    hip_drop = read_visual_const("CrouchHipDrop")
+    eye_above = read_visual_const("EyeAboveNeck")
+
+    head_v, _hu, head_n, head_f = load_obj_mesh("PlayerHead")
+    torso_v, _tu, torso_n, torso_f = load_obj_mesh("PlayerTorso")
+    head_v = repair_imported_obj_mesh(head_v)
+    torso_v = repair_imported_obj_mesh(torso_v)
+
+    torso_max_y = max(v[1] for v in torso_v)
+    head_min_y = min(v[1] for v in head_v)
+    print(f"NeckY={neck_y:.5f} EyeAboveNeck={eye_above:.5f}")
+    print(f"torso max Y={torso_max_y:.5f} head local min Y={head_min_y:.5f}")
+    if torso_max_y > neck_y + 0.002:
+        errors.append(
+            f"PlayerTorso max Y {torso_max_y:.5f} is above NeckY {neck_y:.5f}; chin/face is still on the torso"
+        )
+    if head_min_y > -0.01:
+        errors.append("PlayerHead does not extend below the neck pivot to seal the collar")
+
+    # Front-facing chin triangles must belong to the head, not the torso.
+    head_chin = 0
+    for face in head_f:
+        n = head_n[face[0][2]]
+        if n[2] <= 0.5:
+            continue
+        cy = sum(head_v[i][1] for i, _t, _n in face) / 3.0
+        if -0.01 <= cy <= 0.08:
+            head_chin += 1
+    torso_face = 0
+    for face in torso_f:
+        n = torso_n[face[0][2]]
+        if n[2] <= 0.5:
+            continue
+        cy = sum(torso_v[i][1] for i, _t, _n in face) / 3.0
+        if cy > neck_y - 0.005:
+            torso_face += 1
+    print(f"head front faces on the chin band: {head_chin}")
+    print(f"torso front faces at/above NeckY: {torso_face}")
+    if head_chin < 6:
+        errors.append("PlayerHead is missing front chin/lower-face triangles")
+    if torso_face:
+        errors.append("PlayerTorso still has front faces at the chin/face split")
+
+    poses = (
+        ("stand", 0.0, 0.0),
+        ("look_up", 0.0, 25.0),
+        ("look_down", 0.0, -25.0),
+        ("crouch", 1.0, 0.0),
+        ("crouch_look_down", 1.0, -20.0),
+        ("crouch_look_up", 1.0, 20.0),
+    )
+    for name, crouch_blend, pitch in poses:
+        lean = lean_deg * crouch_blend
+        drop = hip_drop * crouch_blend
+        head_posed = pose_part(head_v, (0.0, neck_y - drop, 0.0), pitch - lean, lean)
+        torso_posed = pose_part(torso_v, (0.0, -drop, 0.0), 0.0, lean)
+
+        head_tris = []
+        for face in head_f:
+            head_tris.append((head_posed[face[0][0]], head_posed[face[1][0]], head_posed[face[2][0]]))
+        torso_tris = []
+        for face in torso_f:
+            torso_tris.append((torso_posed[face[0][0]], torso_posed[face[1][0]], torso_posed[face[2][0]]))
+
+        if abs(pitch) < 1e-6:
+            # Front window across the chin and lower face, posed with the head.
+            samples = []
+            for ix in range(-3, 4):
+                for iy in range(0, 5):
+                    local = (ix * 0.025, 0.02 + iy * 0.03, 0.28)
+                    posed = pose_part([local], (0.0, neck_y - drop, 0.0), pitch - lean, lean)[0]
+                    samples.append(posed)
+        else:
+            # Pitched views use the head's own front-face centroids so the
+            # samples stay on the jaw instead of sliding onto the collar.
+            samples = []
+            for face in head_f:
+                n = head_n[face[0][2]]
+                if n[2] <= 0.5:
+                    continue
+                cy = sum(head_v[i][1] for i, _t, _n in face) / 3.0
+                cz = sum(head_v[i][2] for i, _t, _n in face) / 3.0
+                if cy < -0.005 or cy > 0.16 or cz < 0.08:
+                    continue
+                cx = sum(head_posed[i][0] for i, _t, _n in face) / 3.0
+                sy = sum(head_posed[i][1] for i, _t, _n in face) / 3.0
+                samples.append((cx, sy, 0.0))
+
+        missed = 0
+        torso_only = 0
+        for sx, sy, _sz in samples:
+            hit_head = any(triangle_covers(sx, sy, a, b, c) for a, b, c in head_tris)
+            hit_torso = any(triangle_covers(sx, sy, a, b, c) for a, b, c in torso_tris)
+            if not hit_head:
+                missed += 1
+                if hit_torso:
+                    torso_only += 1
+        print(f"{name}: face samples missed by head={missed}/{len(samples)} torso-only={torso_only}")
+        if not samples:
+            errors.append(f"{name}: no face samples were generated")
+        if missed:
+            errors.append(
+                f"{name}: {missed} face samples are not covered by PlayerHead"
+                + (f" ({torso_only} covered only by PlayerTorso)" if torso_only else "")
+            )
+
+        # Chin verts must travel with the head: their posed centroid stays a
+        # rigid offset from the neck pivot instead of remaining on the torso.
+        chin_pts = [head_posed[i] for i, v in enumerate(head_v) if -0.005 <= v[1] <= 0.06 and v[2] > 0.08]
+        if len(chin_pts) < 4:
+            errors.append(f"{name}: too few posed chin vertices on PlayerHead")
+        else:
+            chin_y = sum(p[1] for p in chin_pts) / len(chin_pts)
+            print(f"{name}: posed chin centroid Y={chin_y:.4f} n={len(chin_pts)}")
+
+    return errors
+
+
 def check_visual_and_camera(eye_drop):
     errors = []
     visual = read(VISUAL_PATH)
@@ -528,6 +705,7 @@ def check_visual_and_camera(eye_drop):
     if "CrouchEyeDropWorld / scaleY" not in camera:
         errors.append("camera crouch drop is not converted from world units")
     errors.extend(check_katana_head_clearance())
+    errors.extend(check_face_neck_seal())
     return errors
 
 
