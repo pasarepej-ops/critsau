@@ -18,6 +18,7 @@ public class Inventory : MonoBehaviour
     int[] counts;
     GameObject heldPrefab;
     int heldCount;
+    int heldFromSlot = -1;
     bool starterFilled;
 
     public GameObject HeldPrefab { get { return heldPrefab; } }
@@ -153,9 +154,17 @@ public class Inventory : MonoBehaviour
             LeftClick(slot);
     }
 
+    // Gap / overlay / outside-slot clicks keep the held stack on the cursor.
+    public void HandleBackgroundClick()
+    {
+    }
+
     public void ReturnHeldToInventory()
     {
         if (!HasHeld) return;
+
+        if (TryPlaceHeldInSlot(heldFromSlot))
+            return;
 
         int left = TryAdd(heldPrefab, heldCount);
         if (left <= 0)
@@ -165,6 +174,9 @@ public class Inventory : MonoBehaviour
         }
 
         heldCount = left;
+        if (TryPlaceHeldInSlot(heldFromSlot))
+            return;
+
         DropHeldInWorld();
         ClearHeld();
     }
@@ -276,6 +288,7 @@ public class Inventory : MonoBehaviour
             if (slotPrefab == null) return;
             heldPrefab = slotPrefab;
             heldCount = slotCount;
+            heldFromSlot = slot;
             ClearSlot(slot);
             return;
         }
@@ -301,6 +314,7 @@ public class Inventory : MonoBehaviour
         SetSlot(slot, heldPrefab, heldCount);
         heldPrefab = slotPrefab;
         heldCount = slotCount;
+        heldFromSlot = slot;
     }
 
     void RightClick(int slot)
@@ -314,6 +328,7 @@ public class Inventory : MonoBehaviour
             int take = (slotCount + 1) / 2;
             heldPrefab = slotPrefab;
             heldCount = take;
+            heldFromSlot = slot;
             counts[slot] -= take;
             if (counts[slot] <= 0) ClearSlot(slot);
             return;
@@ -339,6 +354,7 @@ public class Inventory : MonoBehaviour
         SetSlot(slot, heldPrefab, heldCount);
         heldPrefab = slotPrefab;
         heldCount = slotCount;
+        heldFromSlot = slot;
     }
 
     int MergeIntoExisting(GameObject prefab, int left)
@@ -401,10 +417,21 @@ public class Inventory : MonoBehaviour
         counts[slot] = 0;
     }
 
+    bool TryPlaceHeldInSlot(int slot)
+    {
+        if (!HasHeld || !ValidSlot(slot)) return false;
+        if (GetPrefab(slot) != null) return false;
+
+        SetSlot(slot, heldPrefab, heldCount);
+        ClearHeld();
+        return true;
+    }
+
     void ClearHeld()
     {
         heldPrefab = null;
         heldCount = 0;
+        heldFromSlot = -1;
     }
 
     bool ValidSlot(int slot)
