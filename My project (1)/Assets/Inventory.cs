@@ -372,8 +372,17 @@ public class Inventory : MonoBehaviour
     {
         if (!HasHeld) return;
 
-        Transform dropFrom = Camera.main != null ? Camera.main.transform : transform;
-        Vector3 pos = dropFrom.position + dropFrom.forward * 1.5f;
+        PlayerCamera playerCamera = GetComponent<PlayerCamera>();
+        if (playerCamera == null)
+            playerCamera = FindFirstObjectByType<PlayerCamera>();
+        Vector3 pos;
+        if (playerCamera != null)
+            pos = playerCamera.EyePosition + playerCamera.AimDirection * 1.5f;
+        else
+        {
+            Transform dropFrom = Camera.main != null ? Camera.main.transform : transform;
+            pos = dropFrom.position + dropFrom.forward * 1.5f;
+        }
         for (int i = 0; i < heldCount; i++)
             Instantiate(heldPrefab, pos, Quaternion.identity);
     }

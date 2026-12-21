@@ -7,6 +7,7 @@ public class BlockPlacer : MonoBehaviour
     public GameObject[] blockPrefabs;
     public float placeDistance = 5f;
     private int selectedBlock = 0;
+    private PlayerCamera playerCamera;
 
     void Update()
     {
@@ -68,49 +69,97 @@ public class BlockPlacer : MonoBehaviour
         GameObject prefab = GetSelectedPrefab();
         if (prefab == null) return;
 
-        Camera cam = Camera.main;
-        if (cam == null) return;
-
-        Ray ray = cam.ScreenPointToRay(new Vector3(Screen.width / 2, Screen.height / 2));
         RaycastHit hit;
+        if (!TryAimHit(out hit)) return;
 
-        if (Physics.Raycast(ray, out hit, placeDistance))
-        {
-            Vector3 placePos = hit.point + hit.normal * 0.5f;
-            placePos = new Vector3(Mathf.Round(placePos.x), Mathf.Round(placePos.y), Mathf.Round(placePos.z));
+        Vector3 placePos = hit.point + hit.normal * 0.5f;
+        placePos = new Vector3(Mathf.Round(placePos.x), Mathf.Round(placePos.y), Mathf.Round(placePos.z));
 
-            Instantiate(prefab, placePos, Quaternion.identity);
+        Instantiate(prefab, placePos, Quaternion.identity);
 
-            if (Inventory.Instance != null)
-                Inventory.Instance.ConsumeHotbar(selectedBlock, 1);
-        }
+        if (Inventory.Instance != null)
+            Inventory.Instance.ConsumeHotbar(selectedBlock, 1);
     }
 
     void BreakBlock()
     {
-        Camera cam = Camera.main;
-        if (cam == null) return;
-
-        Ray ray = cam.ScreenPointToRay(new Vector3(Screen.width / 2, Screen.height / 2));
         RaycastHit hit;
+        if (!TryAimHit(out hit)) return;
 
-        if (Physics.Raycast(ray, out hit, placeDistance))
+        if (hit.collider.gameObject.CompareTag("Block"))
         {
-            if (hit.collider.gameObject.CompareTag("Block"))
+            GameObject broken = hit.collider.gameObject;
+            Inventory inventory = Inventory.Instance;
+            GameObject prefab = inventory != null ? inventory.FindPrefabForBlock(broken) : null;
+
+            if (inventory != null && prefab != null && !inventory.CanAdd(prefab, 1))
+                return;
+
+            if (inventory != null && prefab != null)
+                inventory.TryAdd(prefab, 1);
+
+            Destroy(broken);
+        }
+    }
+
+    // Промінь з очей гравця вздовж погляду, свої колайдери пропускаємо.
+    bool TryAimHit(out RaycastHit best)
+    {
+        best = default(RaycastHit);
+
+        Vector3 origin;
+        Vector3 direction;
+        if (!TryGetAim(out origin, out direction)) return false;
+
+        RaycastHit[] hits = Physics.RaycastAll(origin, direction, placeDistance, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        float bestDist = float.MaxValue;
+        bool found = false;
+
+        for (int i = 0; i < hits.Length; i++)
+        {
+            if (IsOwnCollider(hits[i].collider)) continue;
+            if (hits[i].distance < bestDist)
             {
-                GameObject broken = hit.collider.gameObject;
-                Inventory inventory = Inventory.Instance;
-                GameObject prefab = inventory != null ? inventory.FindPrefabForBlock(broken) : null;
-
-                if (inventory != null && prefab != null && !inventory.CanAdd(prefab, 1))
-                    return;
-
-                if (inventory != null && prefab != null)
-                    inventory.TryAdd(prefab, 1);
-
-                Destroy(broken);
+                bestDist = hits[i].distance;
+                best = hits[i];
+                found = true;
             }
         }
+
+        return found;
+    }
+
+    bool TryGetAim(out Vector3 origin, out Vector3 direction)
+    {
+        if (playerCamera == null)
+            playerCamera = GetComponent<PlayerCamera>();
+
+        if (playerCamera != null)
+        {
+            origin = playerCamera.EyePosition;
+            direction = playerCamera.AimDirection;
+            return true;
+        }
+
+        Camera cam = Camera.main;
+        if (cam == null)
+        {
+            origin = transform.position;
+            direction = transform.forward;
+            return false;
+        }
+
+        Ray ray = cam.ScreenPointToRay(new Vector3(Screen.width / 2, Screen.height / 2));
+        origin = ray.origin;
+        direction = ray.direction;
+        return true;
+    }
+
+    bool IsOwnCollider(Collider col)
+    {
+        if (col == null) return false;
+        Transform t = col.transform;
+        return t == transform || t.IsChildOf(transform);
     }
 
     public int GetSelectedBlock()
