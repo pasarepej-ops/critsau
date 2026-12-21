@@ -12,7 +12,7 @@ OBJ_DIR = os.path.join(ROOT, "My project (1)", "Assets", "Resources", "Models", 
 
 PLAYER_POS_Y = 1.0
 PLAYER_SCALE = 0.8
-FIT = 1.074766
+FIT = 1.150000
 ASSEMBLY = {
     "PlayerTorso": ((0.0, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
     "PlayerHead": ((0.0, 0.50 * FIT, 0.0), (0.0, 0.0, 0.0)),

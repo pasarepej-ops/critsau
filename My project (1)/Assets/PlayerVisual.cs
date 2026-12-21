@@ -15,7 +15,7 @@ public class PlayerVisual : MonoBehaviour
 
     // Uniformly fitted so the assembled model is 1.84 world blocks tall
     // under the player's 0.8 scale, with boots planted on the y = 0 ground.
-    const float FitScale = 1.074766f;
+    const float FitScale = 1.150000f;
     const float HipY = -0.12f * FitScale;
     const float WaistY = -0.10f * FitScale;
     const float ShoulderY = 0.48f * FitScale;
@@ -40,6 +40,7 @@ public class PlayerVisual : MonoBehaviour
     CharacterController controller;
     PlayerMovement movement;
     PlayerCamera playerCamera;
+    readonly List<Mesh> ownedMeshes = new List<Mesh>();
     readonly List<Material> ownedMaterials = new List<Material>();
     Texture2D skinTexture;
     Material bodyMaterial;
@@ -80,6 +81,13 @@ public class PlayerVisual : MonoBehaviour
 
     void OnDestroy()
     {
+        for (int i = 0; i < ownedMeshes.Count; i++)
+        {
+            if (ownedMeshes[i] != null)
+                Destroy(ownedMeshes[i]);
+        }
+        ownedMeshes.Clear();
+
         for (int i = 0; i < ownedMaterials.Count; i++)
         {
             if (ownedMaterials[i] != null)
@@ -224,31 +232,97 @@ public class PlayerVisual : MonoBehaviour
         renderer.receiveShadows = true;
     }
 
-    static Mesh LoadMesh(string path)
+    Mesh LoadMesh(string path)
     {
         Mesh mesh = Resources.Load<Mesh>(path);
-        if (mesh != null) return mesh;
-
-        GameObject prefab = Resources.Load<GameObject>(path);
-        if (prefab != null)
+        if (mesh == null)
         {
-            MeshFilter filter = prefab.GetComponentInChildren<MeshFilter>();
-            if (filter != null && filter.sharedMesh != null)
-                return filter.sharedMesh;
-        }
-
-        Mesh[] nested = Resources.LoadAll<Mesh>(path);
-        if (nested != null)
-        {
-            for (int i = 0; i < nested.Length; i++)
+            GameObject prefab = Resources.Load<GameObject>(path);
+            if (prefab != null)
             {
-                if (nested[i] != null)
-                    return nested[i];
+                MeshFilter filter = prefab.GetComponentInChildren<MeshFilter>();
+                if (filter != null && filter.sharedMesh != null)
+                    mesh = filter.sharedMesh;
             }
         }
 
-        Debug.LogError("PlayerVisual missing mesh at Resources/" + path);
-        return new Mesh { name = path + "_Missing" };
+        if (mesh == null)
+        {
+            Mesh[] nested = Resources.LoadAll<Mesh>(path);
+            if (nested != null)
+            {
+                for (int i = 0; i < nested.Length; i++)
+                {
+                    if (nested[i] != null)
+                    {
+                        mesh = nested[i];
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (mesh == null)
+        {
+            Debug.LogError("PlayerVisual missing mesh at Resources/" + path);
+            return new Mesh { name = path + "_Missing" };
+        }
+
+        Mesh repaired = RepairImportedObjMesh(mesh);
+        ownedMeshes.Add(repaired);
+        return repaired;
+    }
+
+    // Unity's OBJ importer negates X and can leave triangle winding facing inward
+    // after the right-handed to left-handed conversion. Restore authored left/right
+    // and force every triangle to face along its outward vertex normal.
+    static Mesh RepairImportedObjMesh(Mesh source)
+    {
+        Mesh mesh = Instantiate(source);
+        mesh.name = source.name;
+
+        Vector3[] verts = mesh.vertices;
+        Vector3[] norms = mesh.normals;
+        int[] tris = mesh.triangles;
+
+        for (int i = 0; i < verts.Length; i++)
+            verts[i].x = -verts[i].x;
+
+        if (norms != null && norms.Length == verts.Length)
+        {
+            for (int i = 0; i < norms.Length; i++)
+                norms[i].x = -norms[i].x;
+        }
+
+        for (int i = 0; i + 2 < tris.Length; i += 3)
+        {
+            int tmp = tris[i + 1];
+            tris[i + 1] = tris[i + 2];
+            tris[i + 2] = tmp;
+        }
+
+        if (norms != null && norms.Length == verts.Length)
+        {
+            for (int i = 0; i + 2 < tris.Length; i += 3)
+            {
+                int i0 = tris[i];
+                int i1 = tris[i + 1];
+                int i2 = tris[i + 2];
+                Vector3 geom = Vector3.Cross(verts[i1] - verts[i0], verts[i2] - verts[i0]);
+                Vector3 outward = norms[i0] + norms[i1] + norms[i2];
+                if (Vector3.Dot(geom, outward) < 0f)
+                {
+                    tris[i + 1] = i2;
+                    tris[i + 2] = i1;
+                }
+            }
+            mesh.normals = norms;
+        }
+
+        mesh.vertices = verts;
+        mesh.triangles = tris;
+        mesh.RecalculateBounds();
+        return mesh;
     }
 
     void LoadSkin()
@@ -303,20 +377,29 @@ public class PlayerVisual : MonoBehaviour
         if (mat.HasProperty("_SpecColor"))
             mat.SetColor("_SpecColor", Color.black);
 
+        // Sculpted OBJ parts are closed solid meshes, so the skin stays fully opaque.
         if (mat.HasProperty("_AlphaClip"))
-            mat.SetFloat("_AlphaClip", 1f);
+            mat.SetFloat("_AlphaClip", 0f);
         if (mat.HasProperty("_Cutoff"))
             mat.SetFloat("_Cutoff", 0.5f);
         if (mat.HasProperty("_Mode"))
-            mat.SetFloat("_Mode", 1f);
+            mat.SetFloat("_Mode", 0f);
         if (mat.HasProperty("_Surface"))
             mat.SetFloat("_Surface", 0f);
+        if (mat.HasProperty("_ZWrite"))
+            mat.SetFloat("_ZWrite", 1f);
         if (mat.HasProperty("_AlphaToMask"))
-            mat.SetFloat("_AlphaToMask", 1f);
-        mat.EnableKeyword("_ALPHATEST_ON");
+            mat.SetFloat("_AlphaToMask", 0f);
+        if (mat.HasProperty("_SrcBlend"))
+            mat.SetFloat("_SrcBlend", 1f);
+        if (mat.HasProperty("_DstBlend"))
+            mat.SetFloat("_DstBlend", 0f);
+        mat.DisableKeyword("_ALPHATEST_ON");
         mat.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
-        mat.SetOverrideTag("RenderType", "TransparentCutout");
-        mat.renderQueue = (int)RenderQueue.AlphaTest;
+        mat.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        mat.DisableKeyword("_ALPHABLEND_ON");
+        mat.SetOverrideTag("RenderType", "Opaque");
+        mat.renderQueue = (int)RenderQueue.Geometry;
 
         if (mat.HasProperty("_Cull"))
             mat.SetFloat("_Cull", 2f);
