@@ -27,13 +27,18 @@ public class PlayerVisual : MonoBehaviour
     const float EyeAboveNeck = 0.104545f;
     const float GroundY = 0f;
     const float TargetWorldHeight = 1.84f;
-    const float CrouchLeanDeg = 18f;
-    const float CrouchHipDrop = 0.15f;
-    const float CrouchKneeBend = 22f;
+    const float CrouchLeanDeg = 14f;
+    const float CrouchHipDrop = 0.08f;
     const float CrouchBlendSpeed = 14f;
+    // Runtime local space after Unity's OBJ import and RepairImportedObjMesh.
+    // The repair undoes the importer X flip, so the katana sits on -X; nudge it
+    // outward and back so the scabbard stays snug on the torso without clipping the head.
+    const float KatanaOffsetX = -0.03f;
+    const float KatanaOffsetZ = -0.03f;
 
     Transform visualRoot;
     Transform motionRoot;
+    Transform upperBodyPivot;
     Transform torso;
     Transform katana;
     Transform headPivot;
@@ -139,37 +144,39 @@ public class PlayerVisual : MonoBehaviour
 
         visualRoot = NewEmpty("CharacterVisual", transform).transform;
         motionRoot = NewEmpty("MotionRoot", visualRoot).transform;
+        upperBodyPivot = NewEmpty("UpperBodyPivot", motionRoot).transform;
+        upperBodyPivot.localPosition = new Vector3(0f, HipY, 0f);
 
-        AttachMesh("Torso", motionRoot, "Models/Player/PlayerTorso", new Vector3(0f, HipY, 0f), Quaternion.identity);
-        torso = motionRoot.Find("Torso");
+        AttachMesh("Torso", upperBodyPivot, "Models/Player/PlayerTorso", Vector3.zero, Quaternion.identity);
+        torso = upperBodyPivot.Find("Torso");
 
-        katana = NewEmpty("Katana", motionRoot).transform;
-        katana.localPosition = new Vector3(0f, HipY, 0f);
+        katana = NewEmpty("Katana", upperBodyPivot).transform;
+        katana.localPosition = new Vector3(KatanaOffsetX, 0f, KatanaOffsetZ);
         AttachMesh("KatanaMesh", katana, "Models/Player/PlayerKatana", Vector3.zero, Quaternion.identity);
 
-        coatBack = NewEmpty("CoatBack", motionRoot).transform;
-        coatBack.localPosition = new Vector3(0f, WaistY, 0f);
+        coatBack = NewEmpty("CoatBack", upperBodyPivot).transform;
+        coatBack.localPosition = new Vector3(0f, WaistY - HipY, 0f);
         AttachMesh("CoatBackMesh", coatBack, "Models/Player/PlayerCoatBack", Vector3.zero, Quaternion.identity);
 
-        coatLeft = NewEmpty("CoatLeft", motionRoot).transform;
-        coatLeft.localPosition = new Vector3(0f, WaistY, 0f);
+        coatLeft = NewEmpty("CoatLeft", upperBodyPivot).transform;
+        coatLeft.localPosition = new Vector3(0f, WaistY - HipY, 0f);
         AttachMesh("CoatLeftMesh", coatLeft, "Models/Player/PlayerCoatLeft", Vector3.zero, Quaternion.identity);
 
-        coatRight = NewEmpty("CoatRight", motionRoot).transform;
-        coatRight.localPosition = new Vector3(0f, WaistY, 0f);
+        coatRight = NewEmpty("CoatRight", upperBodyPivot).transform;
+        coatRight.localPosition = new Vector3(0f, WaistY - HipY, 0f);
         AttachMesh("CoatRightMesh", coatRight, "Models/Player/PlayerCoatRight", Vector3.zero, Quaternion.identity);
 
-        headPivot = NewEmpty("HeadPivot", motionRoot).transform;
-        headPivot.localPosition = new Vector3(0f, NeckY, 0f);
+        headPivot = NewEmpty("HeadPivot", upperBodyPivot).transform;
+        headPivot.localPosition = new Vector3(0f, NeckY - HipY, 0f);
         AttachMesh("Head", headPivot, "Models/Player/PlayerHead", Vector3.zero, Quaternion.identity);
 
-        leftArm = NewEmpty("LeftArm", motionRoot).transform;
-        leftArm.localPosition = new Vector3(-LeftShoulderX, ShoulderY, 0f);
+        leftArm = NewEmpty("LeftArm", upperBodyPivot).transform;
+        leftArm.localPosition = new Vector3(-LeftShoulderX, ShoulderY - HipY, 0f);
         leftArm.localRotation = Quaternion.Euler(0f, 0f, 6f);
         AttachMesh("LeftArmMesh", leftArm, "Models/Player/PlayerArmLeft", Vector3.zero, Quaternion.identity);
 
-        rightArm = NewEmpty("RightArm", motionRoot).transform;
-        rightArm.localPosition = new Vector3(RightShoulderX, ShoulderY, 0f);
+        rightArm = NewEmpty("RightArm", upperBodyPivot).transform;
+        rightArm.localPosition = new Vector3(RightShoulderX, ShoulderY - HipY, 0f);
         rightArm.localRotation = Quaternion.Euler(0f, 0f, -6f);
         AttachMesh("RightArmMesh", rightArm, "Models/Player/PlayerArmRight", Vector3.zero, Quaternion.identity);
 
@@ -458,50 +465,34 @@ public class PlayerVisual : MonoBehaviour
         else
             swing = Mathf.Sin(walkTime) * idleSway * Mathf.Lerp(1f, 0.35f, crouchBlend);
 
-        float lean = CrouchLeanDeg * crouchBlend;
         float hipDrop = CrouchHipDrop * crouchBlend;
-        float knee = CrouchKneeBend * crouchBlend;
         float damp = 1f - Mathf.Exp(-12f * Time.deltaTime);
 
-        if (leftArm != null)
+        if (upperBodyPivot != null)
         {
-            leftArm.localPosition = new Vector3(-LeftShoulderX, ShoulderY - hipDrop, hipDrop * 0.35f);
-            leftArm.localRotation = Quaternion.Slerp(leftArm.localRotation, Quaternion.Euler(swing + lean * 0.35f, 0f, 6f), damp);
-        }
-        if (rightArm != null)
-        {
-            rightArm.localPosition = new Vector3(RightShoulderX, ShoulderY - hipDrop, hipDrop * 0.35f);
-            rightArm.localRotation = Quaternion.Slerp(rightArm.localRotation, Quaternion.Euler(-swing + lean * 0.35f, 0f, -6f), damp);
-        }
-        if (leftLeg != null)
-        {
-            leftLeg.localPosition = new Vector3(-LeftHipX, HipY - hipDrop, 0f);
-            leftLeg.localRotation = Quaternion.Slerp(leftLeg.localRotation, Quaternion.Euler(-swing * 0.85f + knee, 0f, 0f), damp);
-        }
-        if (rightLeg != null)
-        {
-            rightLeg.localPosition = new Vector3(RightHipX, HipY - hipDrop, 0f);
-            rightLeg.localRotation = Quaternion.Slerp(rightLeg.localRotation, Quaternion.Euler(swing * 0.85f + knee, 0f, 0f), damp);
+            upperBodyPivot.localPosition = new Vector3(0f, HipY - hipDrop, 0f);
+            upperBodyPivot.localRotation = Quaternion.Slerp(
+                upperBodyPivot.localRotation,
+                Quaternion.Euler(CrouchLeanDeg * crouchBlend, 0f, 0f),
+                damp);
         }
 
-        if (torso != null)
-        {
-            torso.localPosition = new Vector3(0f, HipY - hipDrop, 0f);
-            torso.localRotation = Quaternion.Slerp(torso.localRotation, Quaternion.Euler(lean, 0f, 0f), damp);
-        }
-        if (katana != null)
-        {
-            katana.localPosition = new Vector3(0f, HipY - hipDrop, 0f);
-            katana.localRotation = Quaternion.Slerp(katana.localRotation, Quaternion.Euler(lean, 0f, 0f), damp);
-        }
+        if (leftArm != null)
+            leftArm.localRotation = Quaternion.Slerp(leftArm.localRotation, Quaternion.Euler(swing, 0f, 6f), damp);
+        if (rightArm != null)
+            rightArm.localRotation = Quaternion.Slerp(rightArm.localRotation, Quaternion.Euler(-swing, 0f, -6f), damp);
+        if (leftLeg != null)
+            leftLeg.localRotation = Quaternion.Slerp(leftLeg.localRotation, Quaternion.Euler(-swing * 0.85f, 0f, 0f), damp);
+        if (rightLeg != null)
+            rightLeg.localRotation = Quaternion.Slerp(rightLeg.localRotation, Quaternion.Euler(swing * 0.85f, 0f, 0f), damp);
 
         float sway = walking
             ? Mathf.Sin(walkTime) * coatSway * Mathf.Clamp01(planarSpeed / 4.5f)
             : Mathf.Sin(breathTime * 0.85f) * 2.4f;
         float lift = walking ? Mathf.Abs(Mathf.Sin(walkTime)) * 3.5f : Mathf.Sin(breathTime) * 0.8f;
-        SwayCoat(coatBack, lean + lift + Mathf.Abs(sway) * 0.15f, sway * 0.35f, damp, hipDrop);
-        SwayCoat(coatLeft, lean + lift * 0.7f, sway * 0.55f - 2f, damp, hipDrop);
-        SwayCoat(coatRight, lean + lift * 0.7f, sway * 0.55f + 2f, damp, hipDrop);
+        SwayCoat(coatBack, lift + Mathf.Abs(sway) * 0.15f, sway * 0.35f, damp);
+        SwayCoat(coatLeft, lift * 0.7f, sway * 0.55f - 2f, damp);
+        SwayCoat(coatRight, lift * 0.7f, sway * 0.55f + 2f, damp);
 
         if (motionRoot != null)
         {
@@ -514,59 +505,17 @@ public class PlayerVisual : MonoBehaviour
         float pitch = movement != null ? movement.LookPitch : 0f;
         if (headPivot != null)
         {
-            headPivot.localPosition = new Vector3(0f, NeckY - hipDrop, hipDrop * 0.55f);
-            Quaternion target = Quaternion.Euler(pitch - lean * 0.55f, 0f, 0f);
+            Quaternion target = Quaternion.Euler(pitch - CrouchLeanDeg * crouchBlend, 0f, 0f);
             headPivot.localRotation = Quaternion.Slerp(headPivot.localRotation, target, 1f - Mathf.Exp(-14f * Time.deltaTime));
         }
 
-        KeepBootsPlanted();
+        if (visualRoot != null)
+            visualRoot.localPosition = new Vector3(0f, plantedVisualRootY, 0f);
     }
 
-    void KeepBootsPlanted()
-    {
-        if (visualRoot == null) return;
-
-        visualRoot.localPosition = new Vector3(0f, plantedVisualRootY, 0f);
-        if (crouchBlend <= 0.001f)
-            return;
-
-        float minWorldY;
-        if (!TryMeasureBootMinWorldY(out minWorldY))
-            return;
-
-        float scaleY = Mathf.Max(0.0001f, transform.lossyScale.y);
-        visualRoot.localPosition = new Vector3(0f, plantedVisualRootY + (GroundY - minWorldY) / scaleY, 0f);
-    }
-
-    bool TryMeasureBootMinWorldY(out float minWorldY)
-    {
-        minWorldY = float.PositiveInfinity;
-        bool any = false;
-        Transform[] legs = { leftLeg, rightLeg };
-        for (int i = 0; i < legs.Length; i++)
-        {
-            if (legs[i] == null) continue;
-            MeshFilter[] filters = legs[i].GetComponentsInChildren<MeshFilter>(true);
-            for (int f = 0; f < filters.Length; f++)
-            {
-                MeshFilter filter = filters[f];
-                if (filter == null || filter.sharedMesh == null || !filter.sharedMesh.isReadable) continue;
-                Vector3[] verts = filter.sharedMesh.vertices;
-                for (int v = 0; v < verts.Length; v++)
-                {
-                    float y = filter.transform.TransformPoint(verts[v]).y;
-                    if (y < minWorldY) minWorldY = y;
-                    any = true;
-                }
-            }
-        }
-        return any;
-    }
-
-    static void SwayCoat(Transform tail, float pitch, float roll, float damp, float hipDrop)
+    static void SwayCoat(Transform tail, float pitch, float roll, float damp)
     {
         if (tail == null) return;
-        tail.localPosition = new Vector3(0f, WaistY - hipDrop, 0f);
         Quaternion target = Quaternion.Euler(pitch, 0f, roll);
         tail.localRotation = Quaternion.Slerp(tail.localRotation, target, damp);
     }
