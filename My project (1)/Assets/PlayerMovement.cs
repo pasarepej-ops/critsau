@@ -18,7 +18,26 @@ public class PlayerMovement : MonoBehaviour
     {
         controller = GetComponent<CharacterController>();
         playerCamera = GetComponent<PlayerCamera>();
+        FitDoorwayCollision();
         Cursor.lockState = CursorLockMode.Locked;
+    }
+
+    // Keep the capsule under a 2-block opening. Visual height is 1.84 world
+    // blocks; the player transform is scaled to 0.8, so local height is 2.30.
+    void FitDoorwayCollision()
+    {
+        if (controller == null) return;
+
+        float scaleY = Mathf.Max(0.0001f, Mathf.Abs(transform.lossyScale.y));
+        const float worldHeight = 1.84f;
+        const float worldSkin = 0.04f;
+        controller.height = worldHeight / scaleY;
+        controller.center = Vector3.zero;
+        controller.skinWidth = worldSkin / scaleY;
+
+        float minHeight = controller.radius * 2f;
+        if (controller.height < minHeight)
+            controller.height = minHeight;
     }
 
     void Update()

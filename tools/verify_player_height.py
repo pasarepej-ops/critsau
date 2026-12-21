@@ -100,6 +100,41 @@ def main():
     assert abs(feet_world) < 1e-4, feet_world
     assert top_world < 2.0, top_world
     assert 1.40 <= eye_world <= 1.70, eye_world
+
+    # Gameplay capsule must also clear a 2-block doorway, including skin.
+    scene_path = os.path.join(ROOT, "My project (1)", "Assets", "Scenes", "SampleScene.unity")
+    cc_height = None
+    cc_skin = None
+    with open(scene_path, encoding="utf-8") as f:
+        in_cc = False
+        for line in f:
+            if line.startswith("CharacterController:"):
+                in_cc = True
+                continue
+            if in_cc:
+                if line.startswith("  m_Height:"):
+                    cc_height = float(line.split(":")[1].strip())
+                elif line.startswith("  m_SkinWidth:"):
+                    cc_skin = float(line.split(":")[1].strip())
+                elif line.startswith("---"):
+                    break
+    if cc_height is None or cc_skin is None:
+        raise RuntimeError("CharacterController height/skin not found in SampleScene.unity")
+
+    collider_world = cc_height * PLAYER_SCALE
+    skin_world = cc_skin * PLAYER_SCALE
+    collider_top = collider_world + skin_world
+    print(f"collider local height: {cc_height:.4f}")
+    print(f"collider world height: {collider_world:.4f}")
+    print(f"collider skin world:   {skin_world:.4f}")
+    print(f"collider top + skin:   {collider_top:.4f}")
+    print(f"2-block clearance:     {2.0 - max(top_world, collider_top):.4f}")
+
+    assert collider_world < 2.0, collider_world
+    assert collider_top < 1.95, collider_top
+    assert collider_world + 1e-4 >= world_height - 0.02, (collider_world, world_height)
+    assert 2.0 - top_world >= 0.12, top_world
+    assert 2.0 - collider_top >= 0.04, collider_top
     print("height check passed")
 
 

@@ -29,7 +29,10 @@ REF_CANDIDATES_TB = [
 ]
 
 TEX = 128
-H = 80  # voxel height, boot soles at y=0, hair tip at y=H-1
+# Coarser grid than the original 80-voxel carve so each cube reads larger.
+# 44 voxels keeps the lean silhouette, face, coat flaps, boots, and katana.
+H = 44  # voxel height, boot soles at y=0, hair tip at y=H-1
+VOXEL_REF_H = 80  # previous fine-grid height; sculpt thresholds scale from this
 
 
 def _first_existing(paths):

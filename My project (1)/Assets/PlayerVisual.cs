@@ -18,13 +18,13 @@ public class PlayerVisual : MonoBehaviour
     const float FitScale = 1.0f;
     const float HipY = 0.0f;
     const float WaistY = 0.0f;
-    const float ShoulderY = 0.661250f;
-    const float NeckY = 0.718750f;
-    const float LeftShoulderX = 0.266145f;
-    const float RightShoulderX = 0.251355f;
-    const float LeftHipX = 0.179895f;
-    const float RightHipX = 0.165105f;
-    const float EyeAboveNeck = 0.115000f;
+    const float ShoulderY = 0.627273f;
+    const float NeckY = 0.731818f;
+    const float LeftShoulderX = 0.278476f;
+    const float RightShoulderX = 0.244251f;
+    const float LeftHipX = 0.173930f;
+    const float RightHipX = 0.191979f;
+    const float EyeAboveNeck = 0.104545f;
     const float GroundY = 0f;
     const float TargetWorldHeight = 1.84f;
 
