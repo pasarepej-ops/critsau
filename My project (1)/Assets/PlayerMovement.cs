@@ -24,14 +24,20 @@ public class PlayerMovement : MonoBehaviour
 
     // Keep the capsule under a 2-block opening. Visual height is 1.84 world
     // blocks; the player transform is scaled to 0.8, so local height is 2.30.
+    // CharacterController skinWidth inflates both the top and bottom, so the
+    // collision span is worldHeight + 2 * worldSkin. Radius 0.30 matches a
+    // 0.60-wide body so a 1-block doorway stays walkable.
     void FitDoorwayCollision()
     {
         if (controller == null) return;
 
         float scaleY = Mathf.Max(0.0001f, Mathf.Abs(transform.lossyScale.y));
+        float scaleX = Mathf.Max(0.0001f, Mathf.Abs(transform.lossyScale.x));
         const float worldHeight = 1.84f;
-        const float worldSkin = 0.04f;
+        const float worldSkin = 0.03f;
+        const float worldRadius = 0.30f;
         controller.height = worldHeight / scaleY;
+        controller.radius = worldRadius / scaleX;
         controller.center = Vector3.zero;
         controller.skinWidth = worldSkin / scaleY;
 

@@ -101,10 +101,13 @@ def main():
     assert top_world < 2.0, top_world
     assert 1.40 <= eye_world <= 1.70, eye_world
 
-    # Gameplay capsule must also clear a 2-block doorway, including skin.
+    # Gameplay capsule must also clear a 2-block doorway. Unity inflates the
+    # CharacterController by skinWidth on both the top and the bottom, and
+    # again on both sides, so the collision span is height + 2 * skinWidth.
     scene_path = os.path.join(ROOT, "My project (1)", "Assets", "Scenes", "SampleScene.unity")
     cc_height = None
     cc_skin = None
+    cc_radius = None
     with open(scene_path, encoding="utf-8") as f:
         in_cc = False
         for line in f:
@@ -114,27 +117,54 @@ def main():
             if in_cc:
                 if line.startswith("  m_Height:"):
                     cc_height = float(line.split(":")[1].strip())
+                elif line.startswith("  m_Radius:"):
+                    cc_radius = float(line.split(":")[1].strip())
                 elif line.startswith("  m_SkinWidth:"):
                     cc_skin = float(line.split(":")[1].strip())
                 elif line.startswith("---"):
                     break
-    if cc_height is None or cc_skin is None:
-        raise RuntimeError("CharacterController height/skin not found in SampleScene.unity")
+    if cc_height is None or cc_skin is None or cc_radius is None:
+        raise RuntimeError("CharacterController height/radius/skin not found in SampleScene.unity")
+
+    movement_path = os.path.join(ROOT, "My project (1)", "Assets", "PlayerMovement.cs")
+    runtime = {}
+    with open(movement_path, encoding="utf-8") as f:
+        for line in f:
+            for key in ("worldHeight", "worldSkin", "worldRadius"):
+                token = f"const float {key}"
+                if token in line:
+                    runtime[key] = float(line.split("=")[1].split("f")[0].strip())
+    if set(runtime) != {"worldHeight", "worldSkin", "worldRadius"}:
+        raise RuntimeError("PlayerMovement doorway collision constants missing")
 
     collider_world = cc_height * PLAYER_SCALE
     skin_world = cc_skin * PLAYER_SCALE
-    collider_top = collider_world + skin_world
+    radius_world = cc_radius * PLAYER_SCALE
+    collision_span = collider_world + 2.0 * skin_world
+    collision_width = 2.0 * (radius_world + skin_world)
     print(f"collider local height: {cc_height:.4f}")
+    print(f"collider local radius: {cc_radius:.4f}")
+    print(f"collider local skin:   {cc_skin:.4f}")
     print(f"collider world height: {collider_world:.4f}")
+    print(f"collider world radius: {radius_world:.4f}")
     print(f"collider skin world:   {skin_world:.4f}")
-    print(f"collider top + skin:   {collider_top:.4f}")
-    print(f"2-block clearance:     {2.0 - max(top_world, collider_top):.4f}")
+    print(f"collision span + 2*skin: {collision_span:.4f}")
+    print(f"collision width + 2*skin: {collision_width:.4f}")
+    print(f"2-block clearance:     {2.0 - max(top_world, collision_span):.4f}")
+    print(f"1-block width clearance: {1.0 - collision_width:.4f}")
 
+    assert abs(collider_world - runtime["worldHeight"]) < 1e-4, (collider_world, runtime["worldHeight"])
+    assert abs(skin_world - runtime["worldSkin"]) < 1e-4, (skin_world, runtime["worldSkin"])
+    assert abs(radius_world - runtime["worldRadius"]) < 1e-4, (radius_world, runtime["worldRadius"])
+    assert 1.80 <= collider_world <= 1.84, collider_world
     assert collider_world < 2.0, collider_world
-    assert collider_top < 1.95, collider_top
+    assert collision_span < 2.0, collision_span
     assert collider_world + 1e-4 >= world_height - 0.02, (collider_world, world_height)
     assert 2.0 - top_world >= 0.12, top_world
-    assert 2.0 - collider_top >= 0.04, collider_top
+    assert 2.0 - collision_span >= 0.08, collision_span
+    assert 0.28 <= radius_world <= 0.32, radius_world
+    assert collision_width < 0.80, collision_width
+    assert 1.0 - collision_width >= 0.20, collision_width
     print("height check passed")
 
 
