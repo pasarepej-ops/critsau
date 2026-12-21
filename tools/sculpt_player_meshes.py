@@ -20,6 +20,7 @@ from scipy import ndimage
 
 from generate_player_skin import (
     H,
+    VOXEL_REF_H,
     PaletteAtlas,
     SKIN_PATH,
     clean_sample,
@@ -31,6 +32,17 @@ from generate_player_skin import (
     sample_highres,
     view_masks_voxel,
 )
+
+# Scale distances that were tuned on the 80-voxel grid.
+VOXEL_SCALE = H / float(VOXEL_REF_H)
+
+
+def vox_i(n, minimum=1):
+    return max(minimum, int(round(n * VOXEL_SCALE)))
+
+
+def vox_f(n):
+    return n * VOXEL_SCALE
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 OUT_DIR = os.path.join(ROOT, "My project (1)", "Assets", "Resources", "Models", "Player")
@@ -364,19 +376,23 @@ def landmarks_from_front(xy):
     neck = y_lo + int(np.argmin(widths[y_lo:y_hi]))
     # Shoulders: first row below the neck where width jumps.
     shoulder = neck
-    for y in range(neck, max(0, neck - 8), -1):
-        if widths[y] >= widths[neck] + 3:
+    shoulder_span = vox_i(8)
+    shoulder_jump = vox_i(3)
+    for y in range(neck, max(0, neck - shoulder_span), -1):
+        if widths[y] >= widths[neck] + shoulder_jump:
             shoulder = y
             break
     # Coat hem: lowest rows still wider than the legs, before the silhouette splits.
     hem = int(H * 0.16)
+    hem_look = vox_i(3)
+    hem_drop = vox_i(2)
     for y in range(int(H * 0.28), 2, -1):
-        if runs[y] >= 2 and widths[y] < widths[min(H - 1, y + 3)] - 2:
+        if runs[y] >= 2 and widths[y] < widths[min(H - 1, y + hem_look)] - hem_drop:
             hem = y
             break
     # Hip / belt: a bit above mid height, under the torso.
     hip = int(round(H * 0.47))
-    boot = max(4, int(round(H * 0.11)))
+    boot = max(vox_i(4), int(round(H * 0.11)))
     return {
         "neck": int(neck),
         "shoulder": int(shoulder),
@@ -404,7 +420,7 @@ def split_parts(vol, xy, zy, marks):
     # Body center from the hip band.
     xs_c = []
     zs_c = []
-    for y in range(max(0, hip - 2), min(H, hip + 4)):
+    for y in range(max(0, hip - vox_i(2)), min(H, hip + vox_i(4))):
         xs, zs = np.where(vol[:, y, :])
         xs_c.extend(xs.tolist())
         zs_c.extend(zs.tolist())
@@ -419,13 +435,13 @@ def split_parts(vol, xy, zy, marks):
             return None
         # Find gaps
         gaps = np.where(np.diff(xs) > 1)[0]
-        if len(gaps) >= 1 and xs.max() - xs.min() > 8:
+        if len(gaps) >= 1 and xs.max() - xs.min() > vox_i(8):
             # leftmost run and rightmost run
             left_end = xs[gaps[0]]
             right_start = xs[gaps[-1] + 1]
             return left_end, right_start
         half = (xs.max() - xs.min() + 1) * 0.5
-        inner = max(3.0, half * 0.52)
+        inner = max(vox_f(3.0), half * 0.52)
         return cx - inner, cx + inner
 
     # Leg columns from the open front below the hem.
@@ -448,12 +464,12 @@ def split_parts(vol, xy, zy, marks):
         lr0 = int(np.median([r[2] for r in leg_rows]))
         lr1 = int(np.median([r[3] for r in leg_rows]))
     else:
-        ll0, ll1 = int(cx - 6), int(cx - 2)
-        lr0, lr1 = int(cx + 1), int(cx + 5)
+        ll0, ll1 = int(cx - vox_i(6)), int(cx - vox_i(2))
+        lr0, lr1 = int(cx + vox_i(1)), int(cx + vox_i(5))
 
     # Leg depth from the side silhouette near the boots, inset from the coat.
     z_leg = []
-    for y in range(0, boot + 3):
+    for y in range(0, boot + vox_i(3)):
         zs = np.where(zy[y])[0]
         if len(zs):
             z_leg.append((int(zs.min()), int(zs.max())))
@@ -461,11 +477,11 @@ def split_parts(vol, xy, zy, marks):
         z0 = int(np.median([a for a, b in z_leg]))
         z1 = int(np.median([b for a, b in z_leg]))
     else:
-        z0, z1 = int(cz - 3), int(cz + 4)
+        z0, z1 = int(cz - vox_i(3)), int(cz + vox_i(4))
     # Legs are slimmer than the coat; keep a forward boot bias.
     z_mid = 0.5 * (z0 + z1)
-    z_leg0 = int(round(z_mid - 2.4))
-    z_leg1 = int(round(z_mid + 3.2))
+    z_leg0 = int(round(z_mid - vox_f(2.4)))
+    z_leg1 = int(round(z_mid + vox_f(3.2)))
 
     occupied = np.argwhere(vol)
     for x, y, z in occupied:
@@ -487,8 +503,9 @@ def split_parts(vol, xy, zy, marks):
                 continue
 
         # Legs live inside the coat from the soles up to the hip.
-        in_left_leg = (ll0 - 1) <= x <= (ll1 + 1) and z_leg0 <= z <= z_leg1 + (2 if y <= boot else 0)
-        in_right_leg = (lr0 - 1) <= x <= (lr1 + 1) and z_leg0 <= z <= z_leg1 + (2 if y <= boot else 0)
+        boot_z_pad = vox_i(2) if y <= boot else 0
+        in_left_leg = (ll0 - 1) <= x <= (ll1 + 1) and z_leg0 <= z <= z_leg1 + boot_z_pad
+        in_right_leg = (lr0 - 1) <= x <= (lr1 + 1) and z_leg0 <= z <= z_leg1 + boot_z_pad
         if y <= hip and (in_left_leg or in_right_leg) and y < neck:
             # Below the hem the silhouette is the legs themselves.
             if y <= hem + 1 or in_left_leg or in_right_leg:
@@ -502,7 +519,7 @@ def split_parts(vol, xy, zy, marks):
         # Remaining lower voxels are the coat shell.
         if y < hip + 2:
             # hollow later; mark candidate
-            if z <= cz - 0.2 and abs(x - cx) <= 1.2 and y < hip - 2:
+            if z <= cz - 0.2 and abs(x - cx) <= vox_f(1.2) and y < hip - vox_i(2):
                 # back slit stays open lower down; still coat beside it
                 pass
             if x < cx - 0.4 and z > cz - 1:
@@ -515,22 +532,26 @@ def split_parts(vol, xy, zy, marks):
 
         parts["torso"][x, y, z] = True
 
-    # Hollow the coat to a 2-voxel shell and keep the front open.
+    # Hollow the coat to a thin shell and keep the front open.
+    # Two voxels on the 80-grid becomes one voxel on the coarser carve.
+    coat_shell = max(1, vox_i(2))
     for name in ("coat_back", "coat_left", "coat_right"):
         shell = parts[name]
         if not shell.any():
             continue
-        eroded = ndimage.binary_erosion(shell, iterations=2)
+        eroded = ndimage.binary_erosion(shell, iterations=coat_shell)
         parts[name] = shell & ~eroded
 
     # Open the front V below the belt so legs read from the front.
+    coat_v = vox_f(1.6)
+    hem_keep = hem + vox_i(4)
     for y in range(0, hip):
         for x in range(w):
-            if abs(x - cx) <= 1.6:
+            if abs(x - cx) <= coat_v:
                 parts["coat_left"][x, y, :] = False
                 parts["coat_right"][x, y, :] = False
                 # keep a little of the back coat across the slit only above mid-calf
-                if y < hem + 4:
+                if y < hem_keep:
                     parts["coat_back"][x, y, int(cz) :] = False
 
     # Make sure legs exist even where the hull was coat-solid: stamp slim legs
@@ -542,7 +563,7 @@ def split_parts(vol, xy, zy, marks):
             xa = int(round(x0 + 0.15))
             xb = int(round(x1 - 0.15))
             z_a = z_leg0
-            z_b = z_leg1 + (2 if y <= boot else 0)
+            z_b = z_leg1 + (vox_i(2) if y <= boot else 0)
             if y <= boot:
                 xa -= 1
                 xb += 1
@@ -550,16 +571,17 @@ def split_parts(vol, xy, zy, marks):
                 for z in range(max(0, z_a), min(d, z_b + 1)):
                     parts[part][x, y, z] = True
 
-    if parts["leg_l"].sum() < 40:
+    min_leg_voxels = max(12, int(round(40 * (VOXEL_SCALE ** 3))))
+    if parts["leg_l"].sum() < min_leg_voxels:
         stamp_leg("leg_l", ll0, ll1)
-    if parts["leg_r"].sum() < 40:
+    if parts["leg_r"].sum() < min_leg_voxels:
         stamp_leg("leg_r", lr0, lr1)
 
     # Neck stub so the head pivot has a clean jaw underside.
     neck_y = max(0, neck - 1)
     for x in range(w):
         for z in range(d):
-            if vol[x, neck_y, z] and abs(x - cx) <= 2.4 and abs(z - cz) <= 2.4:
+            if vol[x, neck_y, z] and abs(x - cx) <= vox_f(2.4) and abs(z - cz) <= vox_f(2.4):
                 parts["head"][x, neck_y, z] = True
 
     # Shoulder caps stay with the torso so arm swing does not tear a hole.
@@ -568,7 +590,7 @@ def split_parts(vol, xy, zy, marks):
             for z in range(d):
                 if not vol[x, y, z]:
                     continue
-                if abs(x - cx) <= 4.5:
+                if abs(x - cx) <= vox_f(4.5):
                     parts["torso"][x, y, z] = True
                     parts["arm_l"][x, y, z] = False
                     parts["arm_r"][x, y, z] = False
@@ -590,7 +612,7 @@ def carve_katana(kmasks, body_cx, body_cz, canvas_w, canvas_d):
         if len(xs) == 0 and len(zs) == 0:
             continue
         x = float(np.median(xs)) if len(xs) else body_cx
-        z = float(np.median(zs)) if len(zs) else body_cz - 3.0
+        z = float(np.median(zs)) if len(zs) else body_cz - vox_f(3.0)
         pts.append((x, float(y), z))
     vol = np.zeros((canvas_w, H, canvas_d), dtype=bool)
     if len(pts) < 4:
@@ -627,19 +649,20 @@ def carve_katana(kmasks, body_cx, body_cz, canvas_w, canvas_d):
                             vol[x, yy, z] = True
     idx = int(np.argmin(np.abs(pts[:, 1] - tsuba_y)))
     p = pts[idx]
+    tsuba_r = max(1.35, vox_f(2.35))
     for x in range(canvas_w):
         for yy in range(H):
             for z in range(canvas_d):
                 dx = x - p[0]
                 dz = z - p[2]
-                if dx * dx + dz * dz <= 2.35 ** 2 and abs(yy - p[1]) <= 0.7:
+                if dx * dx + dz * dz <= tsuba_r ** 2 and abs(yy - p[1]) <= 0.7:
                     vol[x, yy, z] = True
     return vol, pts
 
 
 def fallback_color(part, nx, ny, nz, y, marks):
     if part == "head":
-        if y >= marks["neck"] + 6:
+        if y >= marks["neck"] + vox_i(6):
             return (22, 23, 28)
         return (214, 196, 178)
     if part.startswith("leg"):
@@ -694,7 +717,7 @@ def project_color(part, x, y, z, nx, ny, nz, aligned, marks, geom):
                 sample = tuple(int(c) for c in crop[py, px])
         if sample is None or (isinstance(sample, tuple) and sum(sample) > 280):
             sample = (24, 25, 30) if y >= marks["neck"] else sample_oriented("front", x, y, aligned, geom)
-        elif y >= marks["neck"] + 2:
+        elif y >= marks["neck"] + vox_i(2):
             # Overhead hair stays charcoal even if the top crop misses a spike.
             if sample is None or sum(sample) > 220:
                 sample = (24, 25, 30)
@@ -705,20 +728,22 @@ def project_color(part, x, y, z, nx, ny, nz, aligned, marks, geom):
     color = clean_sample(sample, fallback)
     color = reject_edge_bleed(part, color, fallback, y, marks, nz)
     if part == "katana":
-        y0, y1 = geom.get("katana_span", (20, 73))
+        y0, y1 = geom.get("katana_span", (max(1, int(H * 0.25)), max(2, int(H * 0.91))))
         tsuba = y0 + 0.78 * (y1 - y0)
-        if y >= tsuba + 1.2:
+        wrap_mod = max(2, vox_i(3))
+        if y >= tsuba + vox_f(1.2):
             # White wrap diamonds follow the diagonal hilt, not horizontal rows.
-            if int(round(x + y)) % 3 == 0 and nz != 0:
+            if int(round(x + y)) % wrap_mod == 0 and nz != 0:
                 return (214, 218, 224)
             return (26, 26, 30)
-        if y >= tsuba - 1.6:
+        if y >= tsuba - vox_f(1.6):
             return (196, 158, 68)
         if y <= y0 + 0.22 * (y1 - y0) and sample is not None and is_gold_color(sample):
             return (120, 86, 48)
         return (20, 20, 24)
     # Keep the anime face readable: pale skin stays warm, never studio gray.
-    if part == "head" and nz > 0 and marks["neck"] - 1 <= y <= marks["neck"] + 8:
+    face_hi = marks["neck"] + vox_i(8)
+    if part == "head" and nz > 0 and marks["neck"] - 1 <= y <= face_hi:
         if is_skin_color(color) or color[0] > 140:
             return color
     return color
@@ -729,7 +754,8 @@ def reject_edge_bleed(part, color, fallback, y, marks, nz):
     r, g, b = [int(v) for v in color]
     luma = (r + g + b) / 3.0
     sat = max(r, g, b) - min(r, g, b)
-    if part == "head" and nz > 0 and marks["neck"] - 1 <= y <= marks["neck"] + 8:
+    face_hi = marks["neck"] + vox_i(8)
+    if part == "head" and nz > 0 and marks["neck"] - 1 <= y <= face_hi:
         if is_skin_color(color) or (r > 140 and r > b + 8):
             return color
     if is_gold_color(color) or is_skin_color(color):
@@ -900,7 +926,7 @@ def build_all():
     last_xs = None
     kpts = []
     # Walk from the hilt downward so a short side mask can still carry the tip.
-    z_limit = int(round(geom["cz"] + 1))
+    z_limit = int(round(geom["cz"] + vox_i(1)))
     for y in range(H - 1, -1, -1):
         xs = np.where(kf[y])[0]
         zs = np.where(kl[y])[0]
@@ -926,8 +952,9 @@ def build_all():
             zs = np.where(katana_vol[:, y, :].any(axis=0))[0]
             if len(xs) == 0 or len(zs) == 0:
                 continue
-            x0, x1 = max(0, xs.min() - 1), min(vol.shape[0] - 1, xs.max() + 1)
-            z0, z1 = max(0, zs.min() - 1), min(vol.shape[2] - 1, zs.max() + 1)
+            pad = vox_i(1)
+            x0, x1 = max(0, xs.min() - pad), min(vol.shape[0] - 1, xs.max() + pad)
+            z0, z1 = max(0, zs.min() - pad), min(vol.shape[2] - 1, zs.max() + pad)
             katana_vol[x0 : x1 + 1, y, z0 : z1 + 1] = True
     if katana_vol.any():
         kys = np.where(katana_vol)[1]
@@ -1064,12 +1091,13 @@ def build_all():
         "hip_x": float(abs(hip_x_r - cx) * scale),
         "left_hip_x": float(abs(hip_x_l - cx) * scale),
         "right_hip_x": float(abs(hip_x_r - cx) * scale),
-        "eye_above_neck": float(max(2.0, (marks["neck"] + 5 - neck)) * scale),
+        "eye_above_neck": float(max(vox_f(2.0), (marks["neck"] + vox_i(5) - neck)) * scale),
         "vox": scale,
+        "voxel_height": int(H),
         "landmarks": {k: int(marks[k]) for k in ("neck", "shoulder", "hip", "hem", "boot")},
     }
     # eye sits on the face, a few voxels above the neck pivot
-    face_y = neck + 4
+    face_y = neck + vox_i(4)
     payload["eye_above_neck"] = float((face_y - neck) * scale)
     with open(pivot_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)
