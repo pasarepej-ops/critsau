@@ -25,22 +25,28 @@ public class PlayerMovement : MonoBehaviour
             velocity.y = -2f;
         }
 
-        // Рух
-        float x = Input.GetAxis("Horizontal");
-        float z = Input.GetAxis("Vertical");
-
-        Vector3 move = transform.right * x + transform.forward * z;
-        controller.Move(move * speed * Time.deltaTime);
-
-        // Стрибок
-        if (Input.GetButtonDown("Jump") && isGrounded)
+        // Поки відкритий інвентар — стоїмо і не крутимо камеру.
+        if (!Inventory.IsOpen)
         {
-            velocity.y = Mathf.Sqrt(jumpForce * -2f * Physics.gravity.y);
+            // Рух
+            float x = Input.GetAxis("Horizontal");
+            float z = Input.GetAxis("Vertical");
+
+            Vector3 move = transform.right * x + transform.forward * z;
+            controller.Move(move * speed * Time.deltaTime);
+
+            // Стрибок
+            if (Input.GetButtonDown("Jump") && isGrounded)
+            {
+                velocity.y = Mathf.Sqrt(jumpForce * -2f * Physics.gravity.y);
+            }
         }
 
         // Гравітація
         velocity.y += Physics.gravity.y * Time.deltaTime;
         controller.Move(velocity * Time.deltaTime);
+
+        if (Inventory.IsOpen) return;
 
         // Камера мишкою
         float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
