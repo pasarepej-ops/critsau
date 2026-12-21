@@ -74,8 +74,17 @@ public class InventoryPreview : MonoBehaviour
             renderTexture = null;
         }
 
+        DestroyClone();
+
         if (stage != null)
             Destroy(stage.gameObject);
+    }
+
+    void DestroyClone()
+    {
+        if (cloneRoot == null) return;
+        Destroy(cloneRoot.gameObject);
+        cloneRoot = null;
     }
 
     void EnsureBuilt()
@@ -98,6 +107,16 @@ public class InventoryPreview : MonoBehaviour
         previewLight.cullingMask = 1 << PreviewLayer;
         previewLight.shadows = LightShadows.None;
 
+        GameObject fillGo = new GameObject("InventoryPreviewFill");
+        fillGo.transform.SetParent(stage, false);
+        fillGo.transform.localRotation = Quaternion.Euler(12f, -20f, 0f);
+        Light fill = fillGo.AddComponent<Light>();
+        fill.type = LightType.Directional;
+        fill.color = new Color(0.72f, 0.78f, 0.90f, 1f);
+        fill.intensity = 0.45f;
+        fill.cullingMask = 1 << PreviewLayer;
+        fill.shadows = LightShadows.None;
+
         renderTexture = new RenderTexture(TextureWidth, TextureHeight, 16, RenderTextureFormat.ARGB32);
         renderTexture.name = "InventoryPreviewRT";
         renderTexture.antiAliasing = 2;
@@ -116,7 +135,7 @@ public class InventoryPreview : MonoBehaviour
         previewCamera.backgroundColor = new Color(0.10f, 0.11f, 0.13f, 1f);
         previewCamera.cullingMask = 1 << PreviewLayer;
         previewCamera.orthographic = true;
-        previewCamera.orthographicSize = 1.12f;
+        previewCamera.orthographicSize = 1.18f;
         previewCamera.nearClipPlane = 0.05f;
         previewCamera.farClipPlane = 6f;
         previewCamera.depth = -20f;
@@ -161,6 +180,7 @@ public class InventoryPreview : MonoBehaviour
         if (cloneRoot == null || sourceRoot != root)
             RebuildClone(root);
 
+        FrameClone();
         ShowFallback(false);
         if (targetImage != null)
         {
@@ -172,8 +192,7 @@ public class InventoryPreview : MonoBehaviour
     void RebuildClone(Transform root)
     {
         sourceRoot = root;
-        if (cloneRoot != null)
-            Destroy(cloneRoot.gameObject);
+        DestroyClone();
 
         GameObject clone = Instantiate(root.gameObject, stage);
         clone.name = "InventoryPreviewAvatar";
@@ -185,6 +204,39 @@ public class InventoryPreview : MonoBehaviour
         SetLayerRecursively(cloneRoot, PreviewLayer);
         PrepareCloneRenderers(cloneRoot);
         StripCloneGameplay(clone);
+        FrameClone();
+    }
+
+    void FrameClone()
+    {
+        if (previewCamera == null || cloneRoot == null) return;
+
+        Renderer[] cloneRenderers = cloneRoot.GetComponentsInChildren<Renderer>(true);
+        if (cloneRenderers == null || cloneRenderers.Length == 0) return;
+
+        Bounds bounds = cloneRenderers[0].bounds;
+        bool any = cloneRenderers[0] != null;
+        for (int i = 1; i < cloneRenderers.Length; i++)
+        {
+            if (cloneRenderers[i] == null) continue;
+            if (!any)
+            {
+                bounds = cloneRenderers[i].bounds;
+                any = true;
+            }
+            else
+                bounds.Encapsulate(cloneRenderers[i].bounds);
+        }
+        if (!any) return;
+
+        float aspect = TextureWidth / (float)TextureHeight;
+        float halfH = Mathf.Max(0.2f, bounds.extents.y);
+        float halfW = Mathf.Max(0.2f, bounds.extents.x / Mathf.Max(0.1f, aspect));
+        previewCamera.orthographicSize = Mathf.Max(halfH, halfW) * 1.16f;
+
+        Vector3 center = bounds.center;
+        previewCamera.transform.position = new Vector3(center.x, center.y, center.z + 2.35f);
+        previewCamera.transform.rotation = Quaternion.Euler(4f, 180f, 0f);
     }
 
     void SyncClonePose()

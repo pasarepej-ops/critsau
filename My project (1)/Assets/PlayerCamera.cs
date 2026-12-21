@@ -17,6 +17,9 @@ public class PlayerCamera : MonoBehaviour
     public float collisionRadius = 0.18f;
     public float collisionSkin = 0.12f;
     public float followSmooth = 16f;
+    public float switchSmooth = 9f;
+    public float collisionRecoverSmooth = 7f;
+    public float thirdPersonNearClip = 0.08f;
 
     public CameraMode Mode { get; private set; }
     public bool IsFirstPerson { get { return Mode == CameraMode.FirstPerson; } }
@@ -25,6 +28,13 @@ public class PlayerCamera : MonoBehaviour
     PlayerMovement movement;
     bool detached;
     bool snapped;
+    bool switching;
+    float switchTimer;
+    float collisionDistance;
+    float savedNearClip = 0.3f;
+    bool nearClipSaved;
+    readonly RaycastHit[] sphereHits = new RaycastHit[16];
+    readonly RaycastHit[] rayHits = new RaycastHit[16];
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Bootstrap()
@@ -39,6 +49,7 @@ public class PlayerCamera : MonoBehaviour
     {
         movement = GetComponent<PlayerMovement>();
         Mode = CameraMode.FirstPerson;
+        collisionDistance = thirdPersonDistance;
         BindCamera();
     }
 
@@ -50,7 +61,7 @@ public class PlayerCamera : MonoBehaviour
 
     void Update()
     {
-        // F5 не чіпаємо, поки відкритий інвентар.
+        // F5 stays ignored while the inventory is open.
         if (Inventory.IsOpen) return;
         if (Input.GetKeyDown(toggleKey))
             CycleMode();
@@ -68,6 +79,8 @@ public class PlayerCamera : MonoBehaviour
     {
         int next = ((int)Mode + 1) % 3;
         Mode = (CameraMode)next;
+        switching = true;
+        switchTimer = 0.28f;
     }
 
     public Vector3 EyePosition
@@ -96,6 +109,12 @@ public class PlayerCamera : MonoBehaviour
         if (cam == null)
             cam = Camera.main;
         if (cam == null) return;
+
+        if (!nearClipSaved)
+        {
+            savedNearClip = cam.nearClipPlane;
+            nearClipSaved = true;
+        }
 
         if (!detached && cam.transform.parent == transform)
         {
@@ -126,16 +145,46 @@ public class PlayerCamera : MonoBehaviour
         if (!IsFirstPerson)
             targetPos = ResolveCollision(EyePosition, targetPos);
 
+        ApplyNearClip();
+
         if (!smooth)
+        {
+            cam.transform.position = targetPos;
+            cam.transform.rotation = targetRot;
+            switching = false;
+            return;
+        }
+
+        if (switchTimer > 0f)
+            switchTimer -= Time.deltaTime;
+        else
+            switching = false;
+
+        // First person stays locked to mouse look unless a mode switch is blending.
+        if (IsFirstPerson && !switching)
         {
             cam.transform.position = targetPos;
             cam.transform.rotation = targetRot;
             return;
         }
 
-        float t = 1f - Mathf.Exp(-followSmooth * Time.deltaTime);
-        cam.transform.position = Vector3.Lerp(cam.transform.position, targetPos, t);
-        cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation, targetRot, t);
+        float posSmooth = switching ? switchSmooth : followSmooth;
+        float rotSmooth = switching ? switchSmooth : 28f;
+        float pt = 1f - Mathf.Exp(-posSmooth * Time.deltaTime);
+        float rt = 1f - Mathf.Exp(-rotSmooth * Time.deltaTime);
+
+        cam.transform.position = Vector3.Lerp(cam.transform.position, targetPos, pt);
+        // Keep look responsive: third-person rotation tracks aim immediately unless a mode switch is blending.
+        if (switching)
+            cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation, targetRot, rt);
+        else
+            cam.transform.rotation = targetRot;
+    }
+
+    void ApplyNearClip()
+    {
+        if (cam == null) return;
+        cam.nearClipPlane = IsFirstPerson ? savedNearClip : Mathf.Min(savedNearClip, thirdPersonNearClip);
     }
 
     void GetDesiredPose(out Vector3 position, out Quaternion rotation)
@@ -162,7 +211,7 @@ public class PlayerCamera : MonoBehaviour
         }
     }
 
-    // Тягнемо камеру до очей, якщо між ними земля або поставлений блок.
+    // SphereCast from the head pivot to the desired third-person camera, then ease the pullback.
     Vector3 ResolveCollision(Vector3 origin, Vector3 desired)
     {
         Vector3 delta = desired - origin;
@@ -173,8 +222,8 @@ public class PlayerCamera : MonoBehaviour
         float nearest = dist;
         bool blocked = false;
 
-        RaycastHit[] sphereHits = Physics.SphereCastAll(origin, collisionRadius, dir, dist, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-        for (int i = 0; i < sphereHits.Length; i++)
+        int sphereCount = Physics.SphereCastNonAlloc(origin, collisionRadius, dir, sphereHits, dist, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < sphereCount; i++)
         {
             if (IsOwnCollider(sphereHits[i].collider)) continue;
             if (sphereHits[i].distance < nearest)
@@ -184,8 +233,8 @@ public class PlayerCamera : MonoBehaviour
             }
         }
 
-        RaycastHit[] rayHits = Physics.RaycastAll(origin, dir, dist, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
-        for (int i = 0; i < rayHits.Length; i++)
+        int rayCount = Physics.RaycastNonAlloc(origin, dir, rayHits, dist, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        for (int i = 0; i < rayCount; i++)
         {
             if (IsOwnCollider(rayHits[i].collider)) continue;
             if (rayHits[i].distance < nearest)
@@ -195,16 +244,32 @@ public class PlayerCamera : MonoBehaviour
             }
         }
 
-        if (!blocked) return desired;
+        float targetDist = dist;
+        if (blocked)
+            targetDist = Mathf.Max(0.12f, nearest - collisionSkin);
 
-        float pulled = Mathf.Max(0.12f, nearest - collisionSkin);
-        return origin + dir * pulled;
+        if (collisionDistance <= 0.001f)
+            collisionDistance = targetDist;
+
+        // Pull in immediately so the camera never clips, then ease back out.
+        if (targetDist < collisionDistance)
+            collisionDistance = targetDist;
+        else
+        {
+            float t = 1f - Mathf.Exp(-collisionRecoverSmooth * Time.deltaTime);
+            collisionDistance = Mathf.Lerp(collisionDistance, targetDist, t);
+        }
+
+        collisionDistance = Mathf.Clamp(collisionDistance, 0.12f, dist);
+        return origin + dir * collisionDistance;
     }
 
     bool IsOwnCollider(Collider col)
     {
         if (col == null) return false;
         Transform t = col.transform;
-        return t == transform || t.IsChildOf(transform);
+        if (t == transform || t.IsChildOf(transform)) return true;
+        if (col.gameObject.layer == 2) return true;
+        return false;
     }
 }
