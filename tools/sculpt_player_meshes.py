@@ -298,7 +298,7 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
     # Head face projection so eyes/mouth land on the sculpted front.
     if part == "head" and mat == SKIN and nz > 0:
         # Tight face window so eyes/mouth stay readable on the sculpted front.
-        return project_island(UV["head_front"], "x", "y", -6.5, 6.5, 5.0, 17.5, flip_u=True)
+        return project_island(UV["head_front"], "x", "y", -5.6, 5.6, 6.0, 14.6, flip_u=True)
     if part == "head" and mat == SKIN and nz < 0:
         return project_island(UV["head_back"], "x", "y", -7.0, 7.0, 4.0, 20.0, flip_u=False)
     if part == "head" and mat == SKIN and nx > 0:
@@ -310,7 +310,9 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
 
     if mat == HAIR:
         island = UV["hair_top"] if ny > 0 else UV["hair"]
-        px, py = pick_pixel(island, int(cx), int(cy), int(cz), 3)
+        # Strand-aligned sampling so neighboring voxels read as lock highlights.
+        px = island[0] + (int(cx) + int(cz) + 8) % island[2]
+        py = island[1] + (int(cy) + int(cz) + 4) % island[3]
         px, py = snap_opaque(px, py, island)
         u, v = px_uv(px, py)
         return [(u, v)] * 4
@@ -335,13 +337,11 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
         u, v = px_uv(px, py)
         return [(u, v)] * 4
 
-    if mat == GOLD:
-        px, py = PIX["gold"]
-        u, v = px_uv(px, py)
-        return [(u, v)] * 4
-
     if mat == BELT:
-        px, py = PIX["belt"]
+        # Leather grain along the belt band of the shirt atlas.
+        px = 4 + (int(cx) + 16) % 28
+        py = 43 + (int(cz) + 8) % 3
+        px, py = snap_opaque(px, py)
         u, v = px_uv(px, py)
         return [(u, v)] * 4
 
@@ -356,20 +356,16 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
         return [(u, v)] * 4
 
     if mat == TSUKA:
-        # Diamond wrap: alternate silver / dark along the hilt.
-        wrap = (int(cy) + int(cx) + int(cz)) & 1
-        px, py = PIX["tsuka_wrap"] if wrap else PIX["tsuka"]
-        if wrap:
-            px, py = 5, 85
-        u, v = px_uv(px, py)
-        return [(u, v)] * 4
+        island = (2, 86, 10, 7)
+        return project_island(island, "x", "y", minx, maxx + 1, miny, maxy + 1, flip_u=False)
 
     if mat == SAYA:
         island = (2, 93, 10, 14)
-        px, py = pick_pixel(island, int(cx), int(cy), int(cz), 4)
-        px, py = snap_opaque(px, py, island)
-        u, v = px_uv(px, py)
-        return [(u, v)] * 4
+        return project_island(island, "x", "y", minx, maxx + 1, miny, maxy + 1, flip_u=False)
+
+    if mat == GOLD:
+        island = (2, 84, 10, 2)
+        return project_island(island, "x", "y", minx, maxx + 1, miny, maxy + 1, flip_u=False)
 
     if mat == SHIRT or mat == LINING:
         if nz > 0:
@@ -385,34 +381,34 @@ def face_uvs(mat, nx, ny, nz, corners_vox, part, grid_bounds):
     if mat in (COAT, COLLAR):
         # coat_front has a transparent open-jacket gap. Solid sculpted cloth
         # must sample opaque fabric only; the opening is geometry, not alpha.
-        island = UV["coat_noise"]
-        px, py = pick_pixel(island, int(cx), int(cy), int(cz), 6)
-        if int(cx) % 3 == 0:
-            px, py = pick_pixel(UV["coat_side"], int(cx), int(cy), int(cz), 8)
-            px, py = snap_opaque(px, py, UV["coat_side"])
+        if part.startswith("coat"):
+            island = UV["coat_tail_l"] if "Left" in part or part.endswith("left") else (
+                UV["coat_tail_r"] if "Right" in part or part.endswith("right") else UV["coat_back"]
+            )
+        elif nz > 0:
+            island = UV["coat_front"]
+        elif nz < 0:
+            island = UV["coat_back"]
+        elif abs(nx) > 0:
+            island = UV["coat_side"]
         else:
-            px, py = snap_opaque(px, py, island)
-        u, v = px_uv(px, py)
-        return [(u, v)] * 4
+            island = UV["coat_noise"]
+        return project_island(island, "x" if abs(nz) >= abs(nx) else "z", "y", minx, maxx + 1, miny, maxy + 1, flip_u=(nx > 0 or nz > 0))
 
     if mat == TROUSER:
         island = UV["leg_r"] if part.endswith("right") or part.endswith("Right") else UV["leg_l"]
-        # Keep to the upper trouser band of the island.
         band = (island[0], island[1], island[2], 8)
-        px, py = pick_pixel(band, int(cx), int(cy), int(cz), 2)
-        px, py = snap_opaque(px, py, band)
-        u, v = px_uv(px, py)
-        return [(u, v)] * 4
+        return project_island(band, "x", "y", minx, maxx + 1, miny, maxy + 1, flip_u=False)
 
     if mat == BOOT:
         island = UV["leg_r"] if "Right" in part or part.endswith("right") else UV["leg_l"]
-        band = (island[0], island[1] + 9, island[2], 4)
-        px, py = pick_pixel(band, int(cx), int(cy), int(cz), 1)
+        band = (island[0], island[1] + 8, island[2], 5)
+        uvs = project_island(band, "x", "y", minx, maxx + 1, miny, maxy + 1, flip_u=False)
         if nz > 0 and (int(cy) % 3 == 0):
-            px, py = PIX["boot_stud"]
-        px, py = snap_opaque(px, py, island)
-        u, v = px_uv(px, py)
-        return [(u, v)] * 4
+            px, py = snap_opaque(*PIX["boot"], island)
+            u, v = px_uv(px, py)
+            return [(u, v)] * 4
+        return uvs
 
     px, py = PIX["coat"]
     u, v = px_uv(px, py)
@@ -600,69 +596,72 @@ def write_meta(path, contents):
 
 def sculpt_head():
     g = VoxelGrid()
-    # Neck
-    g.fill_cylinder_y(0.0, 0.1, 0, 5, 2.7, 2.5, SKIN)
+    # Neck stays slim so the jaw and pale throat read clearly under the hair.
+    g.fill_cylinder_y(0.0, 0.15, 0, 5, 2.35, 2.2, SKIN)
     # Jaw / chin taper — narrower at the chin, fuller at the cheeks.
     for y in range(4, 10):
         t = (y - 4) / 6.0
-        rx = 3.6 + t * 2.6
-        rz = 4.0 + t * 2.2
-        cz = 0.8 + (1.0 - t) * 0.9
+        rx = 3.3 + t * 2.5
+        rz = 3.7 + t * 2.1
+        cz = 0.7 + (1.0 - t) * 0.8
         g.fill_ellipsoid(0.0, y + 0.5, cz, rx, 0.8, rz, SKIN)
-    # Cranium, slightly taller than wide.
-    g.fill_ellipsoid(0.0, 13.6, 0.0, 6.8, 7.6, 6.6, SKIN)
-    g.fill_ellipsoid(-4.2, 10.4, 2.2, 2.2, 2.5, 2.3, SKIN)
-    g.fill_ellipsoid(4.2, 10.4, 2.2, 2.2, 2.5, 2.3, SKIN)
-    g.fill_ellipsoid(0.0, 5.2, 4.6, 1.8, 1.5, 1.6, SKIN)
-    # Small nose bridge so the profile is not a flat slab.
-    g.fill_ellipsoid(0.0, 10.6, 6.4, 1.1, 1.6, 1.1, SKIN)
+    # Cranium, slightly taller than wide. Hair sits close to this skull.
+    g.fill_ellipsoid(0.0, 13.4, 0.1, 6.3, 7.2, 6.1, SKIN)
+    g.fill_ellipsoid(-3.9, 10.3, 2.1, 2.0, 2.3, 2.1, SKIN)
+    g.fill_ellipsoid(3.9, 10.3, 2.1, 2.0, 2.3, 2.1, SKIN)
+    g.fill_ellipsoid(0.0, 5.3, 4.3, 1.6, 1.4, 1.5, SKIN)
+    g.fill_ellipsoid(0.0, 10.5, 6.1, 1.0, 1.5, 1.0, SKIN)
 
     def hair_cut(x, y, z):
-        # Leave the face opening clear so bangs and sideburns frame the cheeks.
-        if z >= 3.2 and 6 <= y <= 15 and abs(x) <= 5.2:
+        # Open face window so bangs frame the forehead without swallowing the jaw.
+        if z >= 1.8 and 7 <= y <= 15 and abs(x) <= 5.4:
+            return False
+        # Keep hair off the neck so the throat stays visible from 3/4 views.
+        if y <= 8:
             return False
         return True
 
-    # Compact crown so the swept locks stay readable instead of melting together.
-    g.fill_ellipsoid(0.0, 15.0, -1.2, 7.4, 6.6, 6.8, HAIR, overwrite=True, cut=hair_cut)
-    g.fill_ellipsoid(0.0, 16.2, -4.8, 6.6, 5.4, 5.0, HAIR)
-    g.fill_ellipsoid(0.0, 18.8, -2.6, 5.8, 3.4, 4.6, HAIR)
+    # Thin scalp cap hugging the cranium — no thick dome or helmet bulk.
+    g.fill_ellipsoid(0.0, 15.5, -0.7, 5.85, 4.4, 5.4, HAIR, overwrite=True, cut=hair_cut)
+    g.fill_ellipsoid(0.0, 16.6, -2.5, 4.7, 2.7, 3.3, HAIR, overwrite=True, cut=hair_cut)
 
     # Downward-angled bangs that frame the forehead and leave the eyes open.
     bangs = [
-        [(-4.4, 17.6, 4.6), (-4.8, 16.2, 5.8), (-4.6, 15.0, 6.2)],
-        [(-2.2, 18.2, 5.2), (-2.4, 16.6, 6.4), (-2.1, 15.2, 6.6)],
-        [(0.0, 18.6, 5.4), (0.0, 16.8, 6.6), (0.0, 15.4, 6.7)],
-        [(2.2, 18.2, 5.2), (2.4, 16.6, 6.4), (2.1, 15.2, 6.6)],
-        [(4.4, 17.6, 4.6), (4.8, 16.2, 5.8), (4.6, 15.0, 6.2)],
+        [(-4.1, 17.2, 4.2), (-4.4, 15.8, 5.3), (-4.2, 14.6, 5.7)],
+        [(-2.0, 17.8, 4.8), (-2.2, 16.2, 5.9), (-1.9, 14.8, 6.1)],
+        [(0.0, 18.1, 5.0), (0.0, 16.4, 6.1), (0.0, 15.0, 6.2)],
+        [(2.0, 17.8, 4.8), (2.2, 16.2, 5.9), (1.9, 14.8, 6.1)],
+        [(4.1, 17.2, 4.2), (4.4, 15.8, 5.3), (4.2, 14.6, 5.7)],
     ]
     for lock in bangs:
-        g.stamp_lock(lock, 1.7, 0.75, HAIR)
+        g.stamp_lock(lock, 1.25, 0.55, HAIR)
 
-    # Neat sideburns framing the cheeks.
-    g.stamp_lock([(-6.4, 15.2, 1.4), (-6.6, 12.4, 2.2), (-6.3, 9.4, 2.4)], 1.55, 0.8, HAIR)
-    g.stamp_lock([(6.4, 15.2, 1.4), (6.6, 12.4, 2.2), (6.3, 9.4, 2.4)], 1.55, 0.8, HAIR)
+    # Short sideburns that stop above the jawline.
+    g.stamp_lock([(-5.9, 14.8, 1.2), (-6.0, 12.4, 1.9), (-5.7, 10.2, 2.0)], 1.15, 0.6, HAIR)
+    g.stamp_lock([(5.9, 14.8, 1.2), (6.0, 12.4, 1.9), (5.7, 10.2, 2.0)], 1.15, 0.6, HAIR)
 
-    # Thick swept-back crown and side locks. Bases are 3-4 voxels wide and
-    # taper to a 1-2 voxel tip. Direction is backward (-Z) and slightly up.
+    # Distinct swept-back locks. Bases sit on the scalp; tips stay close behind
+    # the head instead of forming a bulky rear cowl.
     locks = [
-        [(0.0, 20.6, -0.6), (0.0, 22.0, -4.8), (0.0, 22.4, -9.2), (0.0, 21.6, -13.0)],
-        [(-2.8, 20.2, -0.8), (-3.4, 21.6, -5.0), (-3.8, 21.8, -9.4), (-3.6, 21.0, -12.8)],
-        [(2.8, 20.2, -0.8), (3.4, 21.6, -5.0), (3.8, 21.8, -9.4), (3.6, 21.0, -12.8)],
-        [(-5.2, 18.8, -1.2), (-6.2, 19.8, -5.2), (-6.8, 19.8, -9.2), (-6.6, 19.0, -12.2)],
-        [(5.2, 18.8, -1.2), (6.2, 19.8, -5.2), (6.8, 19.8, -9.2), (6.6, 19.0, -12.2)],
-        [(-7.2, 16.6, -1.0), (-8.2, 17.2, -4.8), (-8.6, 16.8, -8.4), (-8.2, 16.0, -11.0)],
-        [(7.2, 16.6, -1.0), (8.2, 17.2, -4.8), (8.6, 16.8, -8.4), (8.2, 16.0, -11.0)],
-        [(0.0, 18.6, -5.4), (0.0, 19.4, -9.2), (0.0, 19.0, -12.6), (0.0, 18.2, -15.0)],
-        [(-3.0, 17.8, -5.6), (-3.6, 18.4, -9.4), (-3.8, 17.8, -12.6), (-3.6, 17.0, -14.6)],
-        [(3.0, 17.8, -5.6), (3.6, 18.4, -9.4), (3.8, 17.8, -12.6), (3.6, 17.0, -14.6)],
-        [(-5.6, 16.2, -5.2), (-6.4, 16.4, -8.8), (-6.6, 15.6, -11.6), (-6.2, 14.8, -13.4)],
-        [(5.6, 16.2, -5.2), (6.4, 16.4, -8.8), (6.6, 15.6, -11.6), (6.2, 14.8, -13.4)],
-        [(-1.5, 21.2, 0.2), (-1.8, 22.6, -3.8), (-2.0, 22.8, -8.0), (-1.8, 22.0, -11.2)],
-        [(1.5, 21.2, 0.2), (1.8, 22.6, -3.8), (2.0, 22.8, -8.0), (1.8, 22.0, -11.2)],
+        [(0.0, 20.0, -0.2), (0.0, 22.0, -3.2), (0.0, 22.4, -6.6), (0.0, 21.5, -9.4)],
+        [(-2.3, 19.6, -0.4), (-2.9, 21.4, -3.4), (-3.3, 21.6, -6.8), (-3.1, 20.7, -9.4)],
+        [(2.3, 19.6, -0.4), (2.9, 21.4, -3.4), (3.3, 21.6, -6.8), (3.1, 20.7, -9.4)],
+        [(-4.4, 18.2, -0.6), (-5.2, 19.6, -3.4), (-5.6, 19.4, -6.4), (-5.3, 18.5, -8.8)],
+        [(4.4, 18.2, -0.6), (5.2, 19.6, -3.4), (5.6, 19.4, -6.4), (5.3, 18.5, -8.8)],
+        [(-6.0, 16.2, -0.4), (-6.7, 16.8, -3.0), (-7.0, 16.3, -5.8), (-6.6, 15.5, -8.0)],
+        [(6.0, 16.2, -0.4), (6.7, 16.8, -3.0), (7.0, 16.3, -5.8), (6.6, 15.5, -8.0)],
+        [(0.0, 18.0, -4.0), (0.0, 18.8, -6.8), (0.0, 18.3, -9.2), (0.0, 17.5, -10.8)],
+        [(-2.5, 17.2, -4.2), (-3.0, 17.8, -6.8), (-3.2, 17.1, -9.0), (-2.9, 16.3, -10.4)],
+        [(2.5, 17.2, -4.2), (3.0, 17.8, -6.8), (3.2, 17.1, -9.0), (2.9, 16.3, -10.4)],
+        [(-4.6, 15.8, -3.8), (-5.2, 16.1, -6.4), (-5.4, 15.3, -8.4), (-5.0, 14.5, -9.8)],
+        [(4.6, 15.8, -3.8), (5.2, 16.1, -6.4), (5.4, 15.3, -8.4), (5.0, 14.5, -9.8)],
+        [(-1.2, 20.6, 0.4), (-1.5, 22.3, -2.4), (-1.7, 22.5, -5.6), (-1.5, 21.6, -8.2)],
+        [(1.2, 20.6, 0.4), (1.5, 22.3, -2.4), (1.7, 22.5, -5.6), (1.5, 21.6, -8.2)],
+        [(-3.4, 19.0, 1.0), (-3.8, 20.4, -1.6), (-4.0, 20.2, -4.6)],
+        [(3.4, 19.0, 1.0), (3.8, 20.4, -1.6), (4.0, 20.2, -4.6)],
     ]
     for lock in locks:
-        g.stamp_lock(lock, 1.75, 0.7, HAIR)
+        g.stamp_lock(lock, 1.18, 0.48, HAIR)
 
     return g, (0.0, 0.0, 0.0)
 
@@ -676,9 +675,9 @@ def sculpt_torso():
         rz = 3.7 + t * 1.4
         g.fill_ellipsoid(0.0, y + 0.5, 0.0, rx, 0.7, rz, SHIRT)
 
-    # Open V-neck: carve a V of shirt and paint pale chest.
-    for y in range(20, 33):
-        half = max(0, (y - 20) // 2)
+    # Narrow V-neck: pale chest stays inside a slim opening, not a beige slab.
+    for y in range(24, 33):
+        half = 0 if y < 27 else (1 if y < 30 else 2)
         for x in range(-half, half + 1):
             for z in range(3, 8):
                 if g.occupied(x, y, z) and g.get(x, y, z) == SHIRT:
@@ -705,100 +704,121 @@ def sculpt_torso():
                     inner = ((x / max(rx - 1.25, 0.1)) ** 2 + (z / max(rz - 1.15, 0.1)) ** 2) < 1.0
                     if inner and y < 31:
                         continue
-                    if z > 2 and abs(x) < (1.0 + (y - 1) * 0.13) and y > 8:
+                    if z > 2 and abs(x) < (0.8 + max(0, y - 18) * 0.16) and y > 16:
                         continue
                     g.set(x, y, z, COAT)
 
-    # Sculpted lapels folding outward.
-    for y in range(13, 32):
-        t = (y - 13) / 19.0
-        x_l = -2 - int(t * 4.2)
-        x_r = 2 + int(t * 4.2)
-        z = 5 + int(t * 1.3)
-        g.fill_box(x_l - 1, y, z, x_l + 1, y, z + 1, COAT)
-        g.fill_box(x_r - 1, y, z, x_r + 1, y, z + 1, COAT)
-        if y in (17, 23, 29):
-            g.set(x_l, y, z + 1, SILVER)
-            g.set(x_r, y, z + 1, SILVER)
+    # Flush lapels: recolor the existing coat shell. No extra voxels jut forward.
+    for y in range(14, 32):
+        t = (y - 14) / 18.0
+        x_l = -2 - int(t * 3.6)
+        x_r = 2 + int(t * 3.6)
+        for z in range(3, 7):
+            if g.occupied(x_l, y, z) and g.get(x_l, y, z) == COAT:
+                g.set(x_l, y, z, COAT)
+            if g.occupied(x_r, y, z) and g.get(x_r, y, z) == COAT:
+                g.set(x_r, y, z, COAT)
+        # Flat silver studs painted onto the coat surface, never sticking out.
+        if y in (18, 24, 29):
+            front_l = max((z for z in range(-2, 8) if g.occupied(x_l, y, z)), default=None)
+            front_r = max((z for z in range(-2, 8) if g.occupied(x_r, y, z)), default=None)
+            if front_l is not None:
+                g.set(x_l, y, front_l, SILVER)
+            if front_r is not None:
+                g.set(x_r, y, front_r, SILVER)
 
-    # High popped collar wrapping back and sides of the neck.
-    for y in range(31, 41):
+    # Low tailored collar sitting at the base of the neck, open at the front.
+    for y in range(31, 35):
         rise = y - 31
-        for a in range(0, 360, 7):
+        for a in range(0, 360, 8):
             rad = math.radians(a)
-            if 58 < a < 122:
+            if 62 < a < 118:
                 continue
-            rx = 5.0 + rise * 0.16
-            rz = 4.4 + rise * 0.24
+            rx = 4.15 + rise * 0.04
+            rz = 3.55 + rise * 0.05
             x = int(round(math.cos(rad) * rx))
             z = int(round(math.sin(rad) * rz)) - 1
             g.set(x, y, z, COLLAR)
-            g.set(x, y, z - 1, COLLAR)
-            if rise > 2:
-                g.set(int(round(math.cos(rad) * (rx + 0.9))), y, int(round(math.sin(rad) * (rz + 0.9))) - 1, COLLAR)
-    g.fill_box(-6, 34, 1, -3.5, 41, 4, COLLAR)
-    g.fill_box(3.5, 34, 1, 6, 41, 4, COLLAR)
-    g.fill_box(-5, 38, -7, 5, 42, -3, COLLAR)
+            if rise == 0:
+                g.set(x, y, z - 1, COLLAR)
+    # Short front collar points that stay below the jaw.
+    g.fill_box(-4.4, 31, 2, -2.6, 33, 3.4, COLLAR)
+    g.fill_box(2.6, 31, 2, 4.4, 33, 3.4, COLLAR)
 
-    # Raised 3D waist belt.
+    # Waist belt sits flush with the coat; buckle is a flat plate, not a spike.
     for y in range(0, 3):
-        g.fill_ellipsoid(0.0, y + 0.5, 0.0, 7.3, 0.7, 5.3, BELT)
-    g.fill_box(-2, 0, 5, 2, 2, 7, BUCKLE)
-    g.set(0, 1, 7, SILVER)
+        g.fill_ellipsoid(0.0, y + 0.5, 0.0, 7.15, 0.7, 5.15, BELT)
+    # Recolor the front belt voxels instead of extruding a buckle block.
+    for x in range(-2, 3):
+        for y in range(0, 3):
+            front = max((z for z in range(-6, 8) if g.occupied(x, y, z)), default=None)
+            if front is not None:
+                g.set(x, y, front, BUCKLE)
+    front_mid = max((z for z in range(-6, 8) if g.occupied(0, 1, z)), default=None)
+    if front_mid is not None:
+        g.set(0, 1, front_mid, SILVER)
     for x in (-5, -3, 3, 5):
-        g.set(x, 1, 5, SILVER)
-        g.set(x, 1, -5, SILVER)
+        for zsign in (1, -1):
+            zs = [z for z in range(-7, 8) if g.occupied(x, 1, z)]
+            if not zs:
+                continue
+            z = max(zs) if zsign > 0 else min(zs)
+            g.set(x, 1, z, SILVER)
 
-    g.fill_ellipsoid(-8.6, 30.4, 0.0, 2.3, 2.2, 3.2, COAT)
-    g.fill_ellipsoid(8.6, 30.4, 0.0, 2.3, 2.2, 3.2, COAT)
+    # Rounded coat shoulder sockets the arm caps tuck into.
+    g.fill_ellipsoid(-9.6, 30.6, 0.05, 3.45, 2.75, 3.5, COAT)
+    g.fill_ellipsoid(9.6, 30.6, 0.05, 3.45, 2.75, 3.5, COAT)
+    g.fill_ellipsoid(-8.4, 29.4, 0.1, 2.6, 2.2, 3.1, COAT)
+    g.fill_ellipsoid(8.4, 29.4, 0.1, 2.6, 2.2, 3.1, COAT)
 
     return g, (0.0, 0.0, 0.0)
 
 
 def sculpt_coat_back():
     g = VoxelGrid()
-    # Pivot at waist, hangs downward (negative Y).
-    for y in range(-42, 1):
-        t = (-y) / 42.0
-        width = 7.6 + t * 8.2
-        depth_back = -5.0 - t * 3.6
+    # Pivot at waist. Hem ends at the knee / upper shin so boots stay exposed.
+    hem = -30
+    for y in range(hem, 1):
+        t = (-y) / 30.0
+        width = 6.8 + t * 3.6
+        depth_back = -4.6 - t * 1.8
         for x in range(int(-width), int(width) + 1):
-            fold = 1.3 * math.sin(x * 0.78)
+            fold = 0.9 * math.sin(x * 0.78)
             z0 = int(depth_back + fold)
             z1 = z0 + 2
-            local_hem = -42 + ((abs(x) * 3 + hash2(x, 0, 2, 4)) % 6) - (3 if abs(x) > width - 2 else 0)
+            local_hem = hem + ((abs(x) * 3 + hash2(x, 0, 2, 4)) % 5) - (2 if abs(x) > width - 2 else 0)
             if y < local_hem:
                 continue
             for z in range(z0, z1 + 1):
                 g.set(x, y, z, COAT)
+        # Short side returns, kept behind the hip so the front stays open.
         for s in (-1, 1):
             x = int(s * width)
-            for z in range(int(depth_back), 2):
-                local_hem = -40 + (hash2(x, 0, z, 5) % 5)
+            for z in range(int(depth_back), 0):
+                local_hem = hem + 1 + (hash2(x, 0, z, 5) % 4)
                 if y >= local_hem:
                     g.set(x, y, z, COAT)
-                    g.set(x - s, y, z, COAT)
     return g, (0.0, 0.0, 0.0)
 
 
 def sculpt_coat_side(sign):
     g = VoxelGrid()
-    # sign -1 left, +1 right. Flare outward away from the legs.
-    for y in range(-41, 1):
-        t = (-y) / 41.0
-        x_inner = sign * (5.6 + t * 1.4)
-        x_outer = sign * (8.4 + t * 9.2)
+    # Tailored side panel. Wide front V, modest flare, knee-length hem.
+    hem = -29
+    for y in range(hem, 1):
+        t = (-y) / 29.0
+        x_inner = sign * (7.6 + t * 0.5)
+        x_outer = sign * (9.2 + t * 3.3)
         xa, xb = sorted((int(x_inner), int(x_outer)))
-        z_front = 3.2 + t * 2.4
-        z_back = -4.8 - t * 3.4
+        z_front = 0.7 + t * 0.55
+        z_back = -4.4 - t * 1.7
         for x in range(xa, xb + 1):
-            fold = 0.9 * math.sin((x * sign) * 0.9 + y * 0.05)
-            local_hem = -41 + ((abs(x) + hash2(x, 1, sign, 6)) % 6)
+            fold = 0.7 * math.sin((x * sign) * 0.9 + y * 0.05)
+            local_hem = hem + ((abs(x) + hash2(x, 1, sign, 6)) % 5)
             if y < local_hem:
                 continue
             for z in range(int(z_back + fold), int(z_front) + 1):
-                # hollow-ish coat panel, 2 voxels thick on the outer shell
-                if z > z_front - 2 or z < z_back + 2 or x in (xa, xb, xa + 1, xb - 1):
+                if z > z_front - 2 or z < z_back + 2 or x in (xa, xb):
                     g.set(x, y, z, COAT)
     return g, (0.0, 0.0, 0.0)
 
@@ -806,30 +826,35 @@ def sculpt_coat_side(sign):
 def sculpt_arm(sign):
     g = VoxelGrid()
     # Pivot at shoulder. Arm hangs down (-Y). sign -1 left, +1 right.
-    # Slight outward rest pose.
+    # Rounded deltoid cap tucks into the torso shoulder socket.
+    g.fill_ellipsoid(sign * -0.35, -0.35, 0.05, 3.35, 2.7, 3.05, COAT)
+    g.fill_ellipsoid(sign * 0.05, -2.2, 0.1, 2.95, 2.25, 2.75, COAT)
+    # Upper sleeve, ~40% thicker than the old spindly stick.
     for y in range(-18, 1):
         t = (-y) / 18.0
-        cx = sign * (0.2 + t * 0.7)
-        cz = 0.15 + t * 0.25
-        rx = 1.85 - t * 0.22
-        rz = 1.8 - t * 0.18
-        g.fill_ellipsoid(cx, y + 0.5, cz, rx, 0.72, rz, COAT)
-    # Elbow bend
+        cx = sign * (0.25 + t * 0.55)
+        cz = 0.12 + t * 0.22
+        rx = 2.58 - t * 0.28
+        rz = 2.48 - t * 0.24
+        g.fill_ellipsoid(cx, y + 0.5, cz, rx, 0.78, rz, COAT)
+    # Elbow bend / forearm sleeve.
     for y in range(-31, -17):
         t = (-y - 18) / 13.0
-        cx = sign * (0.9 + t * 0.25)
-        cz = 0.45 + t * 1.7
-        rx = 1.65 - t * 0.18
-        rz = 1.6 - t * 0.15
-        g.fill_ellipsoid(cx, y + 0.5, cz, rx, 0.72, rz, COAT)
-    g.fill_ellipsoid(sign * 1.1, -31.4, 2.1, 2.05, 1.35, 2.0, COAT)
-    g.set(int(sign * 1.1) + sign * 2, -31, 2, SILVER)
-    g.set(int(sign * 1.1), -31, 4, SILVER)
-    g.set(int(sign * 1.1) - sign, -31, 2, SILVER)
-    g.fill_ellipsoid(sign * 1.1, -33.0, 2.2, 1.45, 0.7, 1.4, WRIST)
-    g.fill_ellipsoid(sign * 1.1, -35.2, 2.4, 1.55, 1.8, 1.5, GLOVE)
-    g.fill_ellipsoid(sign * 1.1, -37.0, 2.9, 1.25, 1.2, 1.4, GLOVE)
-    g.fill_ellipsoid(sign * 0.15, -35.4, 3.2, 0.85, 1.15, 0.95, GLOVE)
+        cx = sign * (0.85 + t * 0.22)
+        cz = 0.4 + t * 1.55
+        rx = 2.32 - t * 0.22
+        rz = 2.24 - t * 0.18
+        g.fill_ellipsoid(cx, y + 0.5, cz, rx, 0.78, rz, COAT)
+    # Structured cuff with a flat silver button on the surface.
+    g.fill_ellipsoid(sign * 1.05, -31.3, 2.0, 2.55, 1.45, 2.45, COAT)
+    cuff_x = int(round(sign * 1.05))
+    outer_x = cuff_x + sign * 2
+    if g.occupied(outer_x, -31, 2):
+        g.set(outer_x, -31, 2, SILVER)
+    g.fill_ellipsoid(sign * 1.05, -33.0, 2.15, 1.95, 0.85, 1.9, WRIST)
+    g.fill_ellipsoid(sign * 1.05, -35.3, 2.35, 2.15, 2.15, 2.05, GLOVE)
+    g.fill_ellipsoid(sign * 1.05, -37.1, 2.85, 1.75, 1.45, 1.85, GLOVE)
+    g.fill_ellipsoid(sign * 0.2, -35.5, 3.15, 1.15, 1.35, 1.2, GLOVE)
     return g, (0.0, 0.0, 0.0)
 
 
@@ -906,8 +931,8 @@ BASE_ASSEMBLY = {
     "PlayerCoatBack": {"pos": (0.0, -0.10, 0.0), "rot": (0.0, 0.0, 0.0)},
     "PlayerCoatLeft": {"pos": (0.0, -0.10, 0.0), "rot": (0.0, 0.0, 0.0)},
     "PlayerCoatRight": {"pos": (0.0, -0.10, 0.0), "rot": (0.0, 0.0, 0.0)},
-    "PlayerArmLeft": {"pos": (-0.24, 0.48, 0.0), "rot": (0.0, 0.0, 10.0)},
-    "PlayerArmRight": {"pos": (0.24, 0.48, 0.0), "rot": (0.0, 0.0, -10.0)},
+    "PlayerArmLeft": {"pos": (-0.248, 0.492, 0.0), "rot": (0.0, 0.0, 6.0)},
+    "PlayerArmRight": {"pos": (0.248, 0.492, 0.0), "rot": (0.0, 0.0, -6.0)},
     "PlayerLegLeft": {"pos": (-0.085, -0.12, 0.0), "rot": (0.0, 0.0, 0.0)},
     "PlayerLegRight": {"pos": (0.085, -0.12, 0.0), "rot": (0.0, 0.0, 0.0)},
     "PlayerKatana": {"pos": (0.0, -0.12, 0.0), "rot": (0.0, 0.0, 0.0)},
@@ -1108,10 +1133,13 @@ def render_previews(meshes):
     skin = Image.open(SKIN_PATH).convert("RGBA")
     tris = assemble(meshes)
     views = {
-        "front": ((0.0, 0.15, 3.4), (0.0, 0.05, 0.0)),
-        "three_quarter": ((2.3, 0.35, 2.6), (0.0, 0.05, 0.0)),
-        "side": ((3.4, 0.15, 0.0), (0.0, 0.05, 0.0)),
-        "back": ((0.0, 0.15, -3.4), (0.0, 0.05, 0.0)),
+        "front": ((0.0, 0.18, 5.8), (0.0, 0.08, 0.0)),
+        "three_quarter": ((3.7, 0.42, 4.3), (0.0, 0.08, 0.0)),
+        "side": ((5.8, 0.18, 0.0), (0.0, 0.08, 0.0)),
+        "back": ((0.0, 0.18, -5.8), (0.0, 0.08, 0.0)),
+        "head_front": ((0.0, 0.72, 2.2), (0.0, 0.68, 0.0)),
+        "head_side": ((2.2, 0.72, 0.15), (0.0, 0.68, 0.0)),
+        "shoulders": ((1.6, 0.55, 2.0), (0.0, 0.42, 0.0)),
     }
     for name, (eye, target) in views.items():
         render_view(tris, skin, eye, target, os.path.join(PREVIEW_DIR, f"{name}.png"))

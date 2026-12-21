@@ -18,9 +18,9 @@ public class PlayerVisual : MonoBehaviour
     const float FitScale = 1.150000f;
     const float HipY = -0.12f * FitScale;
     const float WaistY = -0.10f * FitScale;
-    const float ShoulderY = 0.48f * FitScale;
+    const float ShoulderY = 0.492f * FitScale;
     const float NeckY = 0.50f * FitScale;
-    const float ShoulderX = 0.24f * FitScale;
+    const float ShoulderX = 0.248f * FitScale;
     const float HipX = 0.085f * FitScale;
     const float EyeAboveNeck = 0.22f * FitScale;
     const float GroundY = 0f;
@@ -144,12 +144,12 @@ public class PlayerVisual : MonoBehaviour
 
         leftArm = NewEmpty("LeftArm", motionRoot).transform;
         leftArm.localPosition = new Vector3(-ShoulderX, ShoulderY, 0f);
-        leftArm.localRotation = Quaternion.Euler(0f, 0f, 10f);
+        leftArm.localRotation = Quaternion.Euler(0f, 0f, 6f);
         AttachMesh("LeftArmMesh", leftArm, "Models/Player/PlayerArmLeft", Vector3.zero, Quaternion.identity);
 
         rightArm = NewEmpty("RightArm", motionRoot).transform;
         rightArm.localPosition = new Vector3(ShoulderX, ShoulderY, 0f);
-        rightArm.localRotation = Quaternion.Euler(0f, 0f, -10f);
+        rightArm.localRotation = Quaternion.Euler(0f, 0f, -6f);
         AttachMesh("RightArmMesh", rightArm, "Models/Player/PlayerArmRight", Vector3.zero, Quaternion.identity);
 
         leftLeg = NewEmpty("LeftLeg", motionRoot).transform;
@@ -432,9 +432,9 @@ public class PlayerVisual : MonoBehaviour
 
         float damp = 1f - Mathf.Exp(-12f * Time.deltaTime);
         if (leftArm != null)
-            leftArm.localRotation = Quaternion.Slerp(leftArm.localRotation, Quaternion.Euler(swing, 0f, 10f), damp);
+            leftArm.localRotation = Quaternion.Slerp(leftArm.localRotation, Quaternion.Euler(swing, 0f, 6f), damp);
         if (rightArm != null)
-            rightArm.localRotation = Quaternion.Slerp(rightArm.localRotation, Quaternion.Euler(-swing, 0f, -10f), damp);
+            rightArm.localRotation = Quaternion.Slerp(rightArm.localRotation, Quaternion.Euler(-swing, 0f, -6f), damp);
         if (leftLeg != null)
             leftLeg.localRotation = Quaternion.Slerp(leftLeg.localRotation, Quaternion.Euler(-swing * 0.85f, 0f, 0f), damp);
         if (rightLeg != null)
