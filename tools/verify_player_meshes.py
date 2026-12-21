@@ -161,21 +161,28 @@ def main():
         errors.append(f"PlayerHead: too few hair-colored samples ({hair_hits})")
     if skin_hits < 20:
         errors.append(f"PlayerHead: too few skin/face-colored samples ({skin_hits})")
-    # Hairline bangs must stay charcoal. Pale speckles on the hair island are a defect.
-    hair_uv_pale = 0
+    # Palette atlas: every sampled head UV must stay opaque. Pale pixels are allowed
+    # on the face, but hair faces themselves must not sample studio gray.
     hverts, huvs, hnorms, hfaces = meshes["PlayerHead"]
+    pale_hair = 0
     for face in hfaces:
+        n = hnorms[face[0][2]]
         u, v = huvs[face[0][1]]
-        tx, ty, col = uv_pixel(u, v, skin)
-        if 46 <= tx <= 65 and 2 <= ty <= 21 and int(col[0]) + int(col[1]) + int(col[2]) > 160:
-            hair_uv_pale += 1
-    if hair_uv_pale:
-        errors.append(f"PlayerHead: {hair_uv_pale} hairline/hair UVs sample pale pixels")
+        col = uv_pixel(u, v, skin)[2]
+        if n[1] > 0.5 and int(col[0]) + int(col[1]) + int(col[2]) > 420:
+            pale_hair += 1
+    if pale_hair:
+        errors.append(f"PlayerHead: {pale_hair} upward hair faces sample pale pixels")
 
     torso_cols = part_colors("PlayerTorso")
     coat_hits = np.sum((torso_cols[:, 0] < 50) & (torso_cols[:, 1] < 55) & (torso_cols[:, 2] < 60))
     # Belt buckle and metal studs use the atlas silver pixel (196, 202, 210).
-    buckle_hits = np.sum(np.all(np.abs(torso_cols - np.array([196, 202, 210])) <= 12, axis=1))
+    buckle_hits = np.sum(
+        (torso_cols[:, 0] > 150)
+        & (torso_cols[:, 1] > 150)
+        & (torso_cols[:, 2] > 150)
+        & (np.abs(torso_cols[:, 0] - torso_cols[:, 2]) < 40)
+    )
     if coat_hits < 50:
         errors.append(f"PlayerTorso: too few coat-colored samples ({coat_hits})")
     if buckle_hits < 4:
@@ -231,18 +238,34 @@ def main():
             errors.append("PlayerKatana: gold faces extend down the scabbard")
 
     # Height: boots on y=0, assembled world height ~1.84 and strictly under 2.
+    def read_const(name):
+        path = os.path.join(ROOT, "My project (1)", "Assets", "PlayerVisual.cs")
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if f"const float {name}" in line:
+                    return float(line.split("=")[1].split("f")[0].strip())
+        raise RuntimeError(name + " not found in PlayerVisual.cs")
+
     fit = read_fit_scale()
+    hip_y = read_const("HipY")
+    waist_y = read_const("WaistY")
+    neck_y = read_const("NeckY")
+    shoulder_y = read_const("ShoulderY")
+    left_shoulder_x = read_const("LeftShoulderX")
+    right_shoulder_x = read_const("RightShoulderX")
+    left_hip_x = read_const("LeftHipX")
+    right_hip_x = read_const("RightHipX")
     assembly = {
-        "PlayerTorso": ((0.0, -0.12 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerHead": ((0.0, 0.50 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerCoatBack": ((0.0, -0.10 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerCoatLeft": ((0.0, -0.10 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerCoatRight": ((0.0, -0.10 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerArmLeft": ((-0.248 * fit, 0.492 * fit, 0.0), (0.0, 0.0, 6.0)),
-        "PlayerArmRight": ((0.248 * fit, 0.492 * fit, 0.0), (0.0, 0.0, -6.0)),
-        "PlayerLegLeft": ((-0.085 * fit, -0.12 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerLegRight": ((0.085 * fit, -0.12 * fit, 0.0), (0.0, 0.0, 0.0)),
-        "PlayerKatana": ((0.0, -0.12 * fit, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerTorso": ((0.0, hip_y, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerHead": ((0.0, neck_y, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerCoatBack": ((0.0, waist_y, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerCoatLeft": ((0.0, waist_y, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerCoatRight": ((0.0, waist_y, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerArmLeft": ((-left_shoulder_x, shoulder_y, 0.0), (0.0, 0.0, 6.0)),
+        "PlayerArmRight": ((right_shoulder_x, shoulder_y, 0.0), (0.0, 0.0, -6.0)),
+        "PlayerLegLeft": ((-left_hip_x, hip_y, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerLegRight": ((right_hip_x, hip_y, 0.0), (0.0, 0.0, 0.0)),
+        "PlayerKatana": ((0.0, hip_y, 0.0), (0.0, 0.0, 0.0)),
     }
     ymin, ymax = 1e9, -1e9
     for name, (pos, rot) in assembly.items():

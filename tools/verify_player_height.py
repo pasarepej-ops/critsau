@@ -12,18 +12,38 @@ OBJ_DIR = os.path.join(ROOT, "My project (1)", "Assets", "Resources", "Models", 
 
 PLAYER_POS_Y = 1.0
 PLAYER_SCALE = 0.8
-FIT = 1.138614
+
+
+def read_const(name):
+    path = os.path.join(ROOT, "My project (1)", "Assets", "PlayerVisual.cs")
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if f"const float {name}" in line:
+                return float(line.split("=")[1].split("f")[0].strip())
+    raise RuntimeError(name + " not found in PlayerVisual.cs")
+
+
+FIT = read_const("FitScale")
+HIP_Y = read_const("HipY")
+WAIST_Y = read_const("WaistY")
+NECK_Y = read_const("NeckY")
+SHOULDER_Y = read_const("ShoulderY")
+LEFT_SHOULDER_X = read_const("LeftShoulderX")
+RIGHT_SHOULDER_X = read_const("RightShoulderX")
+LEFT_HIP_X = read_const("LeftHipX")
+RIGHT_HIP_X = read_const("RightHipX")
+EYE_ABOVE_NECK = read_const("EyeAboveNeck")
 ASSEMBLY = {
-    "PlayerTorso": ((0.0, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerHead": ((0.0, 0.50 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerCoatBack": ((0.0, -0.10 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerCoatLeft": ((0.0, -0.10 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerCoatRight": ((0.0, -0.10 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerArmLeft": ((-0.248 * FIT, 0.492 * FIT, 0.0), (0.0, 0.0, 6.0)),
-    "PlayerArmRight": ((0.248 * FIT, 0.492 * FIT, 0.0), (0.0, 0.0, -6.0)),
-    "PlayerLegLeft": ((-0.085 * FIT, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerLegRight": ((0.085 * FIT, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
-    "PlayerKatana": ((0.0, -0.12 * FIT, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerTorso": ((0.0, HIP_Y, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerHead": ((0.0, NECK_Y, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerCoatBack": ((0.0, WAIST_Y, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerCoatLeft": ((0.0, WAIST_Y, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerCoatRight": ((0.0, WAIST_Y, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerArmLeft": ((-LEFT_SHOULDER_X, SHOULDER_Y, 0.0), (0.0, 0.0, 6.0)),
+    "PlayerArmRight": ((RIGHT_SHOULDER_X, SHOULDER_Y, 0.0), (0.0, 0.0, -6.0)),
+    "PlayerLegLeft": ((-LEFT_HIP_X, HIP_Y, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerLegRight": ((RIGHT_HIP_X, HIP_Y, 0.0), (0.0, 0.0, 0.0)),
+    "PlayerKatana": ((0.0, HIP_Y, 0.0), (0.0, 0.0, 0.0)),
 }
 
 
@@ -57,7 +77,7 @@ def main():
         ymax = max(ymax, float(v[:, 1].max()))
         if name == "PlayerHead":
             # Eye band sits a little above the neck pivot on the sculpted face.
-            eye_local = pos[1] + 0.22 * FIT
+            eye_local = pos[1] + EYE_ABOVE_NECK
 
     local_height = ymax - ymin
     world_height = local_height * PLAYER_SCALE
@@ -76,7 +96,7 @@ def main():
     print(f"eye world y:  {eye_world:.4f}")
 
     assert world_height < 2.0, world_height
-    assert 1.80 <= world_height <= 1.88, world_height
+    assert abs(world_height - 1.84) < 5e-4, world_height
     assert abs(feet_world) < 1e-4, feet_world
     assert top_world < 2.0, top_world
     assert 1.40 <= eye_world <= 1.70, eye_world

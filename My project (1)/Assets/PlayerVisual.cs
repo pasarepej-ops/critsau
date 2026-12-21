@@ -13,16 +13,18 @@ public class PlayerVisual : MonoBehaviour
 
     const int PreviewLayerIgnore = 2;
 
-    // Uniformly fitted so the assembled model is 1.84 world blocks tall
-    // under the player's 0.8 scale, with boots planted on the y = 0 ground.
-    const float FitScale = 1.138614f;
-    const float HipY = -0.12f * FitScale;
-    const float WaistY = -0.10f * FitScale;
-    const float ShoulderY = 0.492f * FitScale;
-    const float NeckY = 0.50f * FitScale;
-    const float ShoulderX = 0.248f * FitScale;
-    const float HipX = 0.085f * FitScale;
-    const float EyeAboveNeck = 0.22f * FitScale;
+    // Visual-hull meshes are already fitted so local height is 2.30.
+    // Under the player's 0.8 scale that is 1.84 world blocks, boots on y = 0.
+    const float FitScale = 1.0f;
+    const float HipY = 0.0f;
+    const float WaistY = 0.0f;
+    const float ShoulderY = 0.661250f;
+    const float NeckY = 0.718750f;
+    const float LeftShoulderX = 0.266145f;
+    const float RightShoulderX = 0.251355f;
+    const float LeftHipX = 0.179895f;
+    const float RightHipX = 0.165105f;
+    const float EyeAboveNeck = 0.115000f;
     const float GroundY = 0f;
     const float TargetWorldHeight = 1.84f;
 
@@ -143,21 +145,21 @@ public class PlayerVisual : MonoBehaviour
         AttachMesh("Head", headPivot, "Models/Player/PlayerHead", Vector3.zero, Quaternion.identity);
 
         leftArm = NewEmpty("LeftArm", motionRoot).transform;
-        leftArm.localPosition = new Vector3(-ShoulderX, ShoulderY, 0f);
+        leftArm.localPosition = new Vector3(-LeftShoulderX, ShoulderY, 0f);
         leftArm.localRotation = Quaternion.Euler(0f, 0f, 6f);
         AttachMesh("LeftArmMesh", leftArm, "Models/Player/PlayerArmLeft", Vector3.zero, Quaternion.identity);
 
         rightArm = NewEmpty("RightArm", motionRoot).transform;
-        rightArm.localPosition = new Vector3(ShoulderX, ShoulderY, 0f);
+        rightArm.localPosition = new Vector3(RightShoulderX, ShoulderY, 0f);
         rightArm.localRotation = Quaternion.Euler(0f, 0f, -6f);
         AttachMesh("RightArmMesh", rightArm, "Models/Player/PlayerArmRight", Vector3.zero, Quaternion.identity);
 
         leftLeg = NewEmpty("LeftLeg", motionRoot).transform;
-        leftLeg.localPosition = new Vector3(-HipX, HipY, 0f);
+        leftLeg.localPosition = new Vector3(-LeftHipX, HipY, 0f);
         AttachMesh("LeftLegMesh", leftLeg, "Models/Player/PlayerLegLeft", Vector3.zero, Quaternion.identity);
 
         rightLeg = NewEmpty("RightLeg", motionRoot).transform;
-        rightLeg.localPosition = new Vector3(HipX, HipY, 0f);
+        rightLeg.localPosition = new Vector3(RightHipX, HipY, 0f);
         AttachMesh("RightLegMesh", rightLeg, "Models/Player/PlayerLegRight", Vector3.zero, Quaternion.identity);
 
         renderers = visualRoot.GetComponentsInChildren<Renderer>(true);
