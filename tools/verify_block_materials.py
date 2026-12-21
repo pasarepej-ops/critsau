@@ -1,35 +1,69 @@
 #!/usr/bin/env python3
-"""Verify block and ground materials render as URP Opaque with depth writes."""
+"""Verify block textures, URP Opaque materials, and ground tiling."""
 from __future__ import annotations
 
 import os
 import re
 import sys
 
+import numpy as np
+from PIL import Image
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ASSETS = os.path.join(ROOT, "My project (1)", "Assets")
 SCENE_PATH = os.path.join(ASSETS, "Scenes", "SampleScene.unity")
+TEXTURE_DIR = os.path.join(ASSETS, "Textures")
+
+TEXTURES = {
+    "Dirt.png": {
+        "guid": "14fa452e14d84132a334490e9f722326",
+        "min_unique": 8,
+    },
+    "Stone.png": {
+        "guid": "7faff070059247c18bb4113df14f4aa9",
+        "min_unique": 8,
+    },
+    "Wood.png": {
+        "guid": "71fb9468d44f48ccbb6be4bc0f028476",
+        "min_unique": 8,
+    },
+}
 
 BLOCK_MATERIALS = {
     "Dirt.mat": {
         "guid": "9dad8f4a011998247abaddafe827425e",
-        "base_color": (0.2249911, 0.6037736, 0.25767317, 1.0),
-        "color": (0.22499105, 0.6037736, 0.25767314, 1.0),
-        "smoothness": 0.5,
+        "texture_guid": TEXTURES["Dirt.png"]["guid"],
+        "scale": (1.0, 1.0),
+        "base_color": (1.0, 1.0, 1.0, 1.0),
+        "color": (1.0, 1.0, 1.0, 1.0),
+        "smoothness": 0.15,
         "metallic": 0.0,
     },
     "Stone.mat": {
         "guid": "ac8993be850958b43b977782b297469a",
-        "base_color": (0.5, 0.5, 0.5, 1.0),
-        "color": (0.5, 0.5, 0.5, 1.0),
-        "smoothness": 0.5,
+        "texture_guid": TEXTURES["Stone.png"]["guid"],
+        "scale": (1.0, 1.0),
+        "base_color": (1.0, 1.0, 1.0, 1.0),
+        "color": (1.0, 1.0, 1.0, 1.0),
+        "smoothness": 0.25,
         "metallic": 0.0,
     },
     "Wood.mat": {
         "guid": "b15d03a2b18cf3d46b16acced0afb78f",
-        "base_color": (0.5, 0.2787736, 0.025943398, 1.0),
-        "color": (0.5, 0.27877358, 0.025943398, 1.0),
-        "smoothness": 0.0,
+        "texture_guid": TEXTURES["Wood.png"]["guid"],
+        "scale": (1.0, 1.0),
+        "base_color": (1.0, 1.0, 1.0, 1.0),
+        "color": (1.0, 1.0, 1.0, 1.0),
+        "smoothness": 0.2,
+        "metallic": 0.0,
+    },
+    "Ground.mat": {
+        "guid": "3e74565451f44de187f661dda4c0af24",
+        "texture_guid": TEXTURES["Dirt.png"]["guid"],
+        "scale": (200.0, 200.0),
+        "base_color": (1.0, 1.0, 1.0, 1.0),
+        "color": (1.0, 1.0, 1.0, 1.0),
+        "smoothness": 0.15,
         "metallic": 0.0,
     },
 }
@@ -46,6 +80,11 @@ COLOR_RE = re.compile(
     r"\s*b:\s*([-+0-9.eE]+),\s*a:\s*([-+0-9.eE]+)\}\s*$"
 )
 GUID_RE = re.compile(r"guid:\s*([0-9a-fA-F]+)")
+TEX_RE = re.compile(
+    r"m_Texture:\s+\{fileID:\s*(\d+),\s*guid:\s*([0-9a-fA-F]+),\s*type:\s*(\d+)\}"
+)
+SCALE_RE = re.compile(r"m_Scale:\s+\{x:\s*([-+0-9.eE]+),\s*y:\s*([-+0-9.eE]+)\}")
+META_GUID_RE = re.compile(r"^guid:\s*([0-9a-f]{32})\s*$", re.M)
 
 
 def almost(a, b, eps=1e-6):
@@ -65,9 +104,11 @@ def parse_material(path):
     disabled_passes = []
     render_type = None
     custom_queue = None
+    tex_envs = {}
     in_keywords = False
     in_disabled = False
     in_tags = False
+    current_tex = None
 
     for raw in text.splitlines():
         line = raw.rstrip()
@@ -115,6 +156,25 @@ def parse_material(path):
                 in_tags = False
         if line.startswith("  m_CustomRenderQueue:"):
             custom_queue = int(line.split(":", 1)[1].strip())
+        tex_name = re.match(r"^\s+- (_[A-Za-z0-9]+):\s*$", line)
+        if tex_name:
+            current_tex = tex_name.group(1)
+            tex_envs.setdefault(current_tex, {})
+            continue
+        if current_tex:
+            tex_match = TEX_RE.search(line)
+            if tex_match:
+                tex_envs[current_tex]["fileID"] = int(tex_match.group(1))
+                tex_envs[current_tex]["guid"] = tex_match.group(2)
+                tex_envs[current_tex]["type"] = int(tex_match.group(3))
+            scale_match = SCALE_RE.search(line)
+            if scale_match:
+                tex_envs[current_tex]["scale"] = (
+                    float(scale_match.group(1)),
+                    float(scale_match.group(2)),
+                )
+            if line.startswith("        m_Offset:"):
+                current_tex = None
         float_match = FLOAT_RE.match(line)
         if float_match:
             floats[float_match.group(1)] = float(float_match.group(2))
@@ -131,6 +191,7 @@ def parse_material(path):
         "disabled_passes": disabled_passes,
         "render_type": render_type,
         "custom_queue": custom_queue,
+        "tex_envs": tex_envs,
     }
 
 
@@ -141,6 +202,89 @@ def find_mat_files():
             if name.endswith(".mat"):
                 mats.append(os.path.join(dirpath, name))
     return sorted(mats)
+
+
+def check_textures():
+    errors = []
+    folder_meta = os.path.join(ASSETS, "Textures.meta")
+    if not os.path.isfile(folder_meta):
+        errors.append("missing Assets/Textures.meta")
+    else:
+        folder_text = read_text(folder_meta)
+        if "folderAsset: yes" not in folder_text:
+            errors.append("Textures.meta is not a folder asset")
+        match = META_GUID_RE.search(folder_text)
+        if not match:
+            errors.append("Textures.meta is missing a 32-hex GUID")
+
+    seen_guids = set()
+    print("=== Textures ===")
+    for name, expected in TEXTURES.items():
+        path = os.path.join(TEXTURE_DIR, name)
+        meta_path = path + ".meta"
+        if not os.path.isfile(path):
+            errors.append(f"missing texture {name}")
+            continue
+        try:
+            image = Image.open(path)
+            image.load()
+        except Exception as exc:
+            errors.append(f"{name}: not a readable PNG ({exc})")
+            continue
+        if image.format != "PNG":
+            errors.append(f"{name}: format {image.format} != PNG")
+        if image.size != (128, 128):
+            errors.append(f"{name}: size {image.size} != (128, 128)")
+        rgba = np.array(image.convert("RGBA"))
+        unique = np.unique(rgba.reshape(-1, 4), axis=0)
+        print(f"{name}: size={image.size} unique={len(unique)} mode={image.mode}")
+        if len(unique) < expected["min_unique"]:
+            errors.append(f"{name}: palette has {len(unique)} colors, expected at least {expected['min_unique']}")
+        if len(unique) <= 2:
+            errors.append(f"{name}: looks like a flat fill, not pixel art")
+        if int(rgba[:, :, 3].min()) < 255:
+            errors.append(f"{name}: texture is not fully opaque")
+
+        # 2x2 tiling should not introduce a hard color jump beyond interior neighbors.
+        rgb = rgba[:, :, :3].astype(np.int16)
+        dx_wrap = float(np.abs(rgb[:, 0] - rgb[:, -1]).mean())
+        dy_wrap = float(np.abs(rgb[0, :] - rgb[-1, :]).mean())
+        dx_in = float(np.abs(rgb[:, 1:] - rgb[:, :-1]).mean())
+        dy_in = float(np.abs(rgb[1:, :] - rgb[:-1, :]).mean())
+        print(f"{name}: seam dx wrap/in={dx_wrap:.2f}/{dx_in:.2f} dy wrap/in={dy_wrap:.2f}/{dy_in:.2f}")
+        if dx_wrap > dx_in * 4.5 + 8.0:
+            errors.append(f"{name}: horizontal wrap seam is too strong ({dx_wrap:.2f} vs {dx_in:.2f})")
+        if dy_wrap > dy_in * 4.5 + 8.0:
+            errors.append(f"{name}: vertical wrap seam is too strong ({dy_wrap:.2f} vs {dy_in:.2f})")
+
+        if not os.path.isfile(meta_path):
+            errors.append(f"missing {name}.meta")
+            continue
+        meta = read_text(meta_path)
+        guid_match = META_GUID_RE.search(meta)
+        guid = guid_match.group(1) if guid_match else None
+        print(f"{name}.meta: guid={guid}")
+        if guid != expected["guid"]:
+            errors.append(f"{name}.meta guid {guid} != {expected['guid']}")
+        if guid in seen_guids:
+            errors.append(f"{name}.meta guid {guid} is not unique")
+        if guid:
+            seen_guids.add(guid)
+        if "filterMode: 0" not in meta:
+            errors.append(f"{name}.meta: filterMode is not 0 (Point)")
+        if "wrapU: 0" not in meta or "wrapV: 0" not in meta:
+            errors.append(f"{name}.meta: wrap is not Repeat (wrapU/wrapV 0)")
+        if "textureCompression: 0" not in meta:
+            errors.append(f"{name}.meta: textureCompression is not 0 (Uncompressed)")
+        if "sRGBTexture: 1" not in meta:
+            errors.append(f"{name}.meta: sRGBTexture is not 1")
+        if "aniso: 1" not in meta:
+            errors.append(f"{name}.meta: aniso is not 1")
+        if "maxTextureSize: 128" not in meta:
+            errors.append(f"{name}.meta: maxTextureSize is not 128")
+        if "enableMipMap: 0" not in meta:
+            errors.append(f"{name}.meta: enableMipMap is not 0")
+    return errors
 
 
 def check_opaque_material(path, expected=None):
@@ -206,6 +350,26 @@ def check_opaque_material(path, expected=None):
             errors.append(f"{rel}: _Smoothness {smoothness} != {expected['smoothness']}")
         if metallic is None or not almost(metallic, expected["metallic"]):
             errors.append(f"{rel}: _Metallic {metallic} != {expected['metallic']}")
+
+        for slot in ("_BaseMap", "_MainTex"):
+            env = parsed["tex_envs"].get(slot) or {}
+            if env.get("fileID") != 2800000:
+                errors.append(f"{rel}: {slot} fileID {env.get('fileID')} != 2800000")
+            if env.get("guid") != expected["texture_guid"]:
+                errors.append(f"{rel}: {slot} guid {env.get('guid')} != {expected['texture_guid']}")
+            if env.get("type") != 3:
+                errors.append(f"{rel}: {slot} type {env.get('type')} != 3")
+            scale = env.get("scale")
+            if scale is None or not almost(scale[0], expected["scale"][0]) or not almost(scale[1], expected["scale"][1]):
+                errors.append(f"{rel}: {slot} scale {scale} != {expected['scale']}")
+
+        meta_path = path + ".meta"
+        if os.path.isfile(meta_path):
+            meta_guid = META_GUID_RE.search(read_text(meta_path))
+            if meta_guid and meta_guid.group(1) != expected["guid"]:
+                errors.append(f"{rel}.meta guid {meta_guid.group(1)} != {expected['guid']}")
+        else:
+            errors.append(f"missing {os.path.basename(path)}.meta")
 
     print(
         f"{rel}: surface={surface} zwrite={zwrite} queue={parsed['custom_queue']} "
@@ -307,8 +471,8 @@ def check_prefabs_and_scene():
     )
     print(f"Main Camera: near={camera_near} far={camera_far} cullingMask={camera_cull}")
 
-    if plane_guid != BLOCK_MATERIALS["Dirt.mat"]["guid"]:
-        errors.append(f"Plane material guid {plane_guid} != Dirt.mat")
+    if plane_guid != BLOCK_MATERIALS["Ground.mat"]["guid"]:
+        errors.append(f"Plane material guid {plane_guid} != Ground.mat")
     if plane_layer != 0:
         errors.append(f"Plane layer {plane_layer} != 0")
     if plane_renderer_enabled != 1:
@@ -324,6 +488,8 @@ def check_prefabs_and_scene():
 
 def main():
     errors = []
+    errors.extend(check_textures())
+
     mats = find_mat_files()
     if not mats:
         errors.append("no .mat files found under Assets")

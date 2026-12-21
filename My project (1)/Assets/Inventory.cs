@@ -264,6 +264,19 @@ public class Inventory : MonoBehaviour
         else
             return empty;
 
+        // Textured blocks use a white tint so URP shows the albedo as painted.
+        // Inventory icons still need a readable swatch, so fall back to the
+        // material's medieval earth / stone / oak identity.
+        if (c.r > 0.98f && c.g > 0.98f && c.b > 0.98f)
+        {
+            if (mat.name == "Dirt" || mat.name == "Ground")
+                c = new Color(0.49f, 0.31f, 0.17f, 1f);
+            else if (mat.name == "Stone")
+                c = new Color(0.45f, 0.47f, 0.49f, 1f);
+            else if (mat.name == "Wood")
+                c = new Color(0.54f, 0.35f, 0.19f, 1f);
+        }
+
         c.a = 1f;
         return c;
     }
