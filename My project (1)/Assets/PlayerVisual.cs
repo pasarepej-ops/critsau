@@ -15,7 +15,7 @@ public class PlayerVisual : MonoBehaviour
 
     // Uniformly fitted so the assembled model is 1.84 world blocks tall
     // under the player's 0.8 scale, with boots planted on the y = 0 ground.
-    const float FitScale = 1.150000f;
+    const float FitScale = 1.138614f;
     const float HipY = -0.12f * FitScale;
     const float WaistY = -0.10f * FitScale;
     const float ShoulderY = 0.492f * FitScale;

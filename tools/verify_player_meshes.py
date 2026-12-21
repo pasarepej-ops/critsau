@@ -161,6 +161,16 @@ def main():
         errors.append(f"PlayerHead: too few hair-colored samples ({hair_hits})")
     if skin_hits < 20:
         errors.append(f"PlayerHead: too few skin/face-colored samples ({skin_hits})")
+    # Hairline bangs must stay charcoal. Pale speckles on the hair island are a defect.
+    hair_uv_pale = 0
+    hverts, huvs, hnorms, hfaces = meshes["PlayerHead"]
+    for face in hfaces:
+        u, v = huvs[face[0][1]]
+        tx, ty, col = uv_pixel(u, v, skin)
+        if 46 <= tx <= 65 and 2 <= ty <= 21 and int(col[0]) + int(col[1]) + int(col[2]) > 160:
+            hair_uv_pale += 1
+    if hair_uv_pale:
+        errors.append(f"PlayerHead: {hair_uv_pale} hairline/hair UVs sample pale pixels")
 
     torso_cols = part_colors("PlayerTorso")
     coat_hits = np.sum((torso_cols[:, 0] < 50) & (torso_cols[:, 1] < 55) & (torso_cols[:, 2] < 60))
@@ -176,6 +186,9 @@ def main():
         boot_hits = np.sum((cols[:, 0] < 40) & (cols[:, 1] < 42) & (cols[:, 2] < 48))
         if boot_hits < 20:
             errors.append(f"{leg}: too few boot-colored samples ({boot_hits})")
+        bright_boot = np.sum((cols[:, 0] > 140) & (cols[:, 1] > 140) & (cols[:, 2] > 140))
+        if bright_boot > 36:
+            errors.append(f"{leg}: boot has bright zebra/stripe samples ({bright_boot})")
 
     kverts, kuvs, knorms, kfaces = meshes["PlayerKatana"]
     gold = []
