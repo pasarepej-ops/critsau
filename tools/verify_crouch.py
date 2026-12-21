@@ -12,6 +12,7 @@ MOVEMENT_PATH = os.path.join(ASSETS, "PlayerMovement.cs")
 VISUAL_PATH = os.path.join(ASSETS, "PlayerVisual.cs")
 CAMERA_PATH = os.path.join(ASSETS, "PlayerCamera.cs")
 SCENE_PATH = os.path.join(ASSETS, "Scenes", "SampleScene.unity")
+OBJ_DIR = os.path.join(ASSETS, "Resources", "Models", "Player")
 
 PLAYER_SCALE = 0.8
 STANDING_WORLD_HEIGHT = 1.84
@@ -85,14 +86,27 @@ def check_source():
     if "controller.center = Vector3.zero;" not in movement:
         errors.append("standing FitDoorwayCollision no longer zeros CharacterController.center")
 
+    if "KeepBootsPlanted" in visual:
+        errors.append("PlayerVisual still contains KeepBootsPlanted")
+    if "TryMeasureBootMinWorldY" in visual:
+        errors.append("PlayerVisual still contains TryMeasureBootMinWorldY")
+    if "CrouchKneeBend" in visual:
+        errors.append("PlayerVisual still applies a rigid-leg crouch knee kick")
+    if "(GroundY - minWorldY)" in visual:
+        errors.append("PlayerVisual still yanks boots to world GroundY = 0")
+
     required_visual = (
         "public void SetCrouching(bool crouching)",
         "crouchBlend",
-        "CrouchLeanDeg = 18f",
-        "KeepBootsPlanted(",
-        "GroundY",
+        "CrouchLeanDeg = 14f",
+        "CrouchHipDrop = 0.08f",
+        "UpperBodyPivot",
+        "upperBodyPivot",
+        "KatanaOffsetX",
+        "KatanaOffsetZ",
         "const float HipY = 0.0f;",
         "const float TargetWorldHeight = 1.84f;",
+        "visualRoot.localPosition = new Vector3(0f, plantedVisualRootY, 0f);",
     )
     for token in required_visual:
         if token not in visual:
@@ -327,17 +341,184 @@ def check_ledge(radius, inset):
     return errors
 
 
+def read_visual_const(name):
+    visual = read(VISUAL_PATH)
+    token = f"const float {name}"
+    for line in visual.splitlines():
+        if token in line:
+            return float(line.split("=")[1].split("f")[0].strip())
+    raise RuntimeError(name + " not found in PlayerVisual.cs")
+
+
+def load_obj_verts(name):
+    verts = []
+    path = os.path.join(OBJ_DIR, name + ".obj")
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("v "):
+                verts.append([float(v) for v in line.split()[1:4]])
+            elif "blendshape" in line.lower() or line.startswith("bs "):
+                raise RuntimeError(name + " contains unexpected blendshape data")
+    return verts
+
+
+def repair_imported_obj_mesh(verts):
+    # Unity's OBJ importer negates X. RepairImportedObjMesh negates X again
+    # so runtime local space matches the authored mesh.
+    repaired = []
+    for x, y, z in verts:
+        imported_x = -x
+        repaired.append((-imported_x, y, z))
+    return repaired
+
+
+def unique_points(points):
+    seen = set()
+    out = []
+    for p in points:
+        key = (round(p[0], 6), round(p[1], 6), round(p[2], 6))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(p)
+    return out
+
+
+def rotate_x(points, pitch_deg):
+    rad = math.radians(pitch_deg)
+    c = math.cos(rad)
+    s = math.sin(rad)
+    out = []
+    for x, y, z in points:
+        out.append((x, c * y - s * z, s * y + c * z))
+    return out
+
+
+def min_vertex_distance(a, b):
+    best = 1e9
+    for ax, ay, az in a:
+        for bx, by, bz in b:
+            dx = ax - bx
+            dy = ay - by
+            dz = az - bz
+            d2 = dx * dx + dy * dy + dz * dz
+            if d2 < best:
+                best = d2
+    return math.sqrt(best)
+
+
+def aabb(points):
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    zs = [p[2] for p in points]
+    return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
+
+
+def check_katana_head_clearance():
+    errors = []
+    print("=== Katana / head clearance ===")
+    hip_y = read_visual_const("HipY")
+    neck_y = read_visual_const("NeckY")
+    lean_deg = read_visual_const("CrouchLeanDeg")
+    hip_drop = read_visual_const("CrouchHipDrop")
+    offset_x = read_visual_const("KatanaOffsetX")
+    offset_z = read_visual_const("KatanaOffsetZ")
+
+    raw_head = load_obj_verts("PlayerHead")
+    raw_katana = load_obj_verts("PlayerKatana")
+    raw_torso = load_obj_verts("PlayerTorso")
+    head = unique_points(repair_imported_obj_mesh(raw_head))
+    katana = unique_points(repair_imported_obj_mesh(raw_katana))
+    torso = unique_points(repair_imported_obj_mesh(raw_torso))
+
+    print(f"repaired unique verts: head={len(head)} katana={len(katana)} torso={len(torso)}")
+    print(f"head AABB {aabb(head)}")
+    print(f"katana AABB {aabb(katana)}")
+    print(f"torso AABB {aabb(torso)}")
+    print(f"katana offset: ({offset_x:.3f}, 0, {offset_z:.3f})")
+
+    katana_placed = [(x + offset_x, y + hip_y, z + offset_z) for x, y, z in katana]
+    torso_d = min_vertex_distance(katana_placed, torso)
+    print(f"katana-torso min vertex distance: {torso_d:.4f}")
+    if torso_d > 0.06:
+        errors.append(f"katana is no longer snug on the torso (distance {torso_d:.4f})")
+
+    face = [p for p in head if p[2] > 0.05]
+    pitches = (0.0, -10.0, 10.0, 20.0, 30.0)
+    leans = (0.0, lean_deg)
+    worst = 1e9
+    worst_state = None
+    face_worst = 1e9
+
+    for crouch_blend in (0.0, 1.0):
+        lean = leans[0] if crouch_blend == 0.0 else leans[1]
+        drop = hip_drop * crouch_blend
+        # upperBodyPivot sits at HipY - drop and leans as one unit, so katana and
+        # head keep the same relative pose after the shared parent transform.
+        pivot = (0.0, hip_y - drop, 0.0)
+        katana_local = [(x + offset_x, y, z + offset_z) for x, y, z in katana]
+        katana_world = rotate_x(
+            [(p[0] + pivot[0], p[1] + pivot[1], p[2] + pivot[2]) for p in katana_local],
+            lean,
+        )
+        for pitch in pitches:
+            # Head pitch is applied on headPivot, then the same crouch lean.
+            head_pitched = rotate_x(head, pitch - lean)
+            head_local = [(x, y + (neck_y - hip_y), z) for x, y, z in head_pitched]
+            head_world = rotate_x(
+                [(p[0] + pivot[0], p[1] + pivot[1], p[2] + pivot[2]) for p in head_local],
+                lean,
+            )
+            dist = min_vertex_distance(katana_world, head_world)
+            if dist < worst:
+                worst = dist
+                worst_state = (crouch_blend, pitch, dist)
+            if face:
+                face_pitched = rotate_x(face, pitch - lean)
+                face_local = [(x, y + (neck_y - hip_y), z) for x, y, z in face_pitched]
+                face_world = rotate_x(
+                    [(p[0] + pivot[0], p[1] + pivot[1], p[2] + pivot[2]) for p in face_local],
+                    lean,
+                )
+                face_worst = min(face_worst, min_vertex_distance(katana_world, face_world))
+
+    neutral = min_vertex_distance(
+        [(x + offset_x, y + hip_y, z + offset_z) for x, y, z in katana],
+        [(x, y + neck_y, z) for x, y, z in head],
+    )
+    print(f"neutral standing katana-head clearance: {neutral:.4f}")
+    print(f"worst sampled katana-head vertex clearance: {worst:.4f} at crouch={worst_state[0]} pitch={worst_state[1]}")
+    print(f"worst katana-face vertex clearance: {face_worst:.4f}")
+    if neutral < 0.03:
+        errors.append(f"katana-head clearance {neutral:.4f} is under 0.03 at neutral pitch")
+    if worst <= 1e-6:
+        errors.append("PlayerKatana overlaps or shares vertices with PlayerHead")
+    if face_worst < 0.03:
+        errors.append(f"katana comes within {face_worst:.4f} of the face")
+    return errors
+
+
 def check_visual_and_camera(eye_drop):
     errors = []
     visual = read(VISUAL_PATH)
     camera = read(CAMERA_PATH)
     print("=== Visual pose and camera ===")
-    if "CrouchLeanDeg" not in visual or "CrouchHipDrop" not in visual or "CrouchKneeBend" not in visual:
-        errors.append("PlayerVisual is missing crouch lean/hip/knee pose constants")
-    if "KeepBootsPlanted" not in visual:
-        errors.append("PlayerVisual does not replant boots during crouch")
+    if "CrouchLeanDeg" not in visual or "CrouchHipDrop" not in visual:
+        errors.append("PlayerVisual is missing crouch lean/hip pose constants")
+    if "upperBodyPivot" not in visual or "UpperBodyPivot" not in visual:
+        errors.append("PlayerVisual is missing the shared upperBodyPivot")
+    if "KeepBootsPlanted" in visual or "TryMeasureBootMinWorldY" in visual:
+        errors.append("PlayerVisual still replants boots against world y = 0")
+    if "CrouchKneeBend" in visual:
+        errors.append("PlayerVisual still kicks rigid legs backward while crouching")
     if "SetCrouching" not in visual:
         errors.append("PlayerVisual.SetCrouching hook missing")
+    if "new Vector3(-LeftHipX, HipY, 0f)" not in visual or "new Vector3(RightHipX, HipY, 0f)" not in visual:
+        errors.append("legs are no longer parented at the standing hip pivots")
+    if "Quaternion.Euler(-swing * 0.85f, 0f, 0f)" not in visual:
+        errors.append("left leg crouch pose still adds a backward kick")
+    if "pitch - CrouchLeanDeg * crouchBlend" not in visual:
+        errors.append("head pitch is not compensated against the crouch lean")
 
     standing_eye_world = 1.55
     crouched_eye_world = standing_eye_world - eye_drop
@@ -346,6 +527,7 @@ def check_visual_and_camera(eye_drop):
         errors.append("camera crouch drop is outside the requested range")
     if "CrouchEyeDropWorld / scaleY" not in camera:
         errors.append("camera crouch drop is not converted from world units")
+    errors.extend(check_katana_head_clearance())
     return errors
 
 
