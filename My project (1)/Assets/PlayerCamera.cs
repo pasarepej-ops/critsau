@@ -11,7 +11,7 @@ public class PlayerCamera : MonoBehaviour
     }
 
     public KeyCode toggleKey = KeyCode.F5;
-    public float eyeLocalY = 0.6f;
+    public float eyeLocalY = 0.60f;
     public float thirdPersonDistance = 3.6f;
     public float thirdPersonHeight = 0.18f;
     public float collisionRadius = 0.18f;
