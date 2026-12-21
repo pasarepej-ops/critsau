@@ -1,403 +1,335 @@
 #!/usr/bin/env python3
-"""Paint the 128x128 player atlas to match the dark voxel swordsman reference.
+"""Extract the approved 7-view turnaround and build PlayerSkin128.png.
 
-Island layout stays locked to tools/sculpt_player_meshes.py so existing UVs
-keep landing on fully opaque pixels. Unity ignores this script because it
-lives outside Assets/.
+The atlas is a 128x128 opaque palette. Each used cell is sampled at its
+pixel center so point filtering cannot bleed neighboring colors.
+
+Unity ignores this script because it lives outside Assets/.
 """
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 
 import numpy as np
 from PIL import Image
+from scipy import ndimage
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SKIN_PATH = os.path.join(ROOT, "My project (1)", "Assets", "Resources", "Textures", "PlayerSkin128.png")
+REF_CANDIDATES_4 = [
+    os.path.join(ROOT, "tools", "refs", "swordsman_ref_turnaround_4views.png"),
+    "/home/ubuntu/.cursor/projects/agent-repos-critsau/uploads/swordsman_ref_turnaround_4views_5762.png",
+    "/home/ubuntu/.cursor/projects/agent-repos-critsau/assets/swordsman_ref_turnaround_4views.png",
+]
+REF_CANDIDATES_TB = [
+    os.path.join(ROOT, "tools", "refs", "swordsman_ref_turnaround_top_bottom.png"),
+    "/home/ubuntu/.cursor/projects/agent-repos-critsau/uploads/swordsman_ref_turnaround_top_bottom_f175.png",
+    "/home/ubuntu/.cursor/projects/agent-repos-critsau/assets/swordsman_ref_turnaround_top_bottom.png",
+]
 
-# Locked palette: charcoal voxel cloth, pale anime skin, silver hardware, antique gold.
-HAIR0 = (14, 15, 18, 255)
-HAIR1 = (22, 23, 27, 255)
-HAIR2 = (30, 32, 38, 255)
-HAIR3 = (40, 43, 50, 255)
-
-SKIN0 = (236, 220, 204, 255)
-SKIN1 = (222, 204, 186, 255)
-SKIN2 = (204, 182, 164, 255)
-SKIN3 = (184, 160, 144, 255)
-SKIN_COOL = (176, 164, 156, 255)
-SKIN_WARM = (196, 154, 140, 255)
-SCLERA = (242, 244, 248, 255)
-IRIS = (28, 30, 36, 255)
-LASH = (16, 17, 21, 255)
-BROW = (34, 30, 28, 255)
-MOUTH = (156, 112, 108, 255)
-
-COAT0 = (14, 15, 19, 255)
-COAT1 = (20, 22, 27, 255)
-COAT2 = (30, 32, 38, 255)
-COAT3 = (42, 45, 53, 255)
-COAT_SEAM = (10, 11, 14, 255)
-COAT_EDGE = (52, 56, 64, 255)
-
-SHIRT0 = (22, 24, 29, 255)
-SHIRT1 = (32, 34, 40, 255)
-SHIRT2 = (44, 47, 54, 255)
-SHIRT_RIB = (18, 19, 23, 255)
-
-TROUSER0 = (16, 17, 21, 255)
-TROUSER1 = (22, 23, 28, 255)
-TROUSER2 = (32, 34, 40, 255)
-TROUSER3 = (42, 45, 52, 255)
-
-BOOT0 = (12, 13, 16, 255)
-BOOT1 = (18, 19, 23, 255)
-BOOT2 = (26, 28, 33, 255)
-BOOT3 = (36, 38, 44, 255)
-SOLE = (14, 15, 18, 255)
-
-GLOVE0 = (16, 17, 20, 255)
-GLOVE1 = (22, 23, 27, 255)
-GLOVE2 = (30, 32, 37, 255)
-
-BELT0 = (28, 22, 18, 255)
-BELT1 = (42, 32, 26, 255)
-BELT2 = (62, 48, 38, 255)
-
-SILVER = (196, 202, 210, 255)
-SILVER_HI = (220, 224, 230, 255)
-SILVER_DK = (148, 154, 164, 255)
-SILVER_MID = (168, 174, 184, 255)
-
-GOLD = (194, 162, 74, 255)
-GOLD_HI = (220, 190, 96, 255)
-GOLD_DK = (148, 118, 48, 255)
-BRONZE = (138, 110, 44, 255)
-
-WRAP0 = (18, 19, 23, 255)
-WRAP1 = (26, 27, 32, 255)
-SAYA0 = (22, 20, 18, 255)
-SAYA1 = (32, 28, 24, 255)
-SAYA2 = (44, 38, 32, 255)
-SAYA3 = (28, 26, 24, 255)
+TEX = 128
+H = 80  # voxel height, boot soles at y=0, hair tip at y=H-1
 
 
-def put(img, x, y, color):
-    if 0 <= x < 128 and 0 <= y < 128:
-        img[y, x] = color
+def _first_existing(paths):
+    for path in paths:
+        if os.path.exists(path):
+            return path
+    raise FileNotFoundError("turnaround reference not found: " + ", ".join(paths))
 
 
-def fill(img, x, y, w, h, color):
-    for yy in range(y, y + h):
-        for xx in range(x, x + w):
-            put(img, xx, yy, color)
+def load_turnaround_images():
+    four = np.array(Image.open(_first_existing(REF_CANDIDATES_4)).convert("RGB"))
+    topb = np.array(Image.open(_first_existing(REF_CANDIDATES_TB)).convert("RGB"))
+    return four, topb
 
 
-def voxel_fill(img, x, y, w, h, colors, salt=0):
-    """Blocky 1px voxel squares with quiet value shifts, not static noise."""
-    n = len(colors)
-    for yy in range(y, y + h):
-        for xx in range(x, x + w):
-            i = (xx * 3 + yy * 5 + salt + ((xx + yy) & 1)) % n
-            # Occasional darker crevice so panels read as voxel cloth.
-            if ((xx + salt) % 5 == 0) and ((yy + salt) % 4 == 0):
-                put(img, xx, yy, colors[0])
+def _luma(rgb):
+    return rgb.astype(np.int32).sum(axis=2) / 3.0
+
+
+def segment_foreground(rgb, label_cut=0.90):
+    """Foreground vs studio gray, keeping pale skin, gold fittings, and dark cloth."""
+    r = rgb[:, :, 0].astype(np.int16)
+    g = rgb[:, :, 1].astype(np.int16)
+    b = rgb[:, :, 2].astype(np.int16)
+    luma = (r.astype(np.int32) + g + b) / 3.0
+    warm = (r > b + 14) & (r > 150) & (g > 120) & (luma < 245)
+    gold = (r > 130) & (g > 90) & (b < 140) & (r > b + 35) & (g > b + 15) & (luma < 210)
+    dark = luma < 118
+    fg = dark | warm | gold
+    h = fg.shape[0]
+    fg[int(h * label_cut) :, :] = False
+    fg = ndimage.binary_closing(fg, iterations=2)
+    fg = ndimage.binary_fill_holes(fg)
+    # Recover anti-aliased silhouette pixels that sit next to the dark body.
+    near = ndimage.binary_dilation(fg, iterations=1)
+    edge = near & (luma < 188) & (luma >= 118)
+    fg = fg | edge
+    fg = ndimage.binary_closing(fg, iterations=1)
+    fg = ndimage.binary_fill_holes(fg)
+    fg[int(h * label_cut) :, :] = False
+    return fg
+
+
+def largest_components(fg, count, min_size=1500):
+    lab, n = ndimage.label(fg)
+    sizes = ndimage.sum(np.ones_like(lab), lab, range(1, n + 1))
+    comps = []
+    for i, size in enumerate(sizes, start=1):
+        if size < min_size:
+            continue
+        ys, xs = np.where(lab == i)
+        comps.append(
+            {
+                "id": i,
+                "size": int(size),
+                "bbox": (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())),
+            }
+        )
+    comps.sort(key=lambda c: -c["size"])
+    comps = comps[:count]
+    comps.sort(key=lambda c: c["bbox"][0])
+    return lab, comps
+
+
+@dataclass
+class AlignedView:
+    name: str
+    rgb: np.ndarray  # high-res crop, image Y down
+    mask: np.ndarray
+    rgb_h: np.ndarray  # height-normalized, image Y down, shape (H, W, 3)
+    mask_h: np.ndarray  # shape (H, W)
+    # voxel axis mapping
+    flip_x: bool  # True when image-right is negative voxel axis
+
+
+def _crop_component(rgb, lab, comp):
+    x0, y0, x1, y1 = comp["bbox"]
+    mask = lab[y0 : y1 + 1, x0 : x1 + 1] == comp["id"]
+    crop = rgb[y0 : y1 + 1, x0 : x1 + 1].copy()
+    # Drop leftover floor: keep rows that still contain dark boot/cloth pixels.
+    luma = _luma(crop)
+    dark_rows = np.where((mask & (luma < 110)).any(axis=1))[0]
+    if len(dark_rows):
+        top = int(dark_rows.min())
+        bot = int(dark_rows.max())
+        mask = mask[top : bot + 1]
+        crop = crop[top : bot + 1]
+        # tighten x
+        ys, xs = np.where(mask)
+        mask = mask[:, xs.min() : xs.max() + 1]
+        crop = crop[:, xs.min() : xs.max() + 1]
+    crop[~mask] = (0, 0, 0)
+    return crop, mask
+
+
+def downsample_mask(mask, height, width, keep_thin=True):
+    """Area-downsample a boolean mask. Thin hair and hilts survive in the upper rows."""
+    src_h, src_w = mask.shape
+    out = np.zeros((height, width), dtype=bool)
+    hair_rows = int(height * 0.28)
+    for y in range(height):
+        y0 = int(y * src_h / height)
+        y1 = max(y0 + 1, int((y + 1) * src_h / height))
+        for x in range(width):
+            x0 = int(x * src_w / width)
+            x1 = max(x0 + 1, int((x + 1) * src_w / width))
+            block = mask[y0:y1, x0:x1]
+            if block.size == 0:
+                continue
+            if keep_thin and y >= height - hair_rows:
+                out[y, x] = bool(block.any())
             else:
-                put(img, xx, yy, colors[i])
+                out[y, x] = float(block.mean()) >= 0.34
+    return out
 
 
-def paint_face(img):
-    # Top of head: pale scalp under hair, slight cool shade at the rim.
-    voxel_fill(img, 12, 2, 10, 10, (SKIN1, SKIN0, SKIN2, SKIN1), 2)
-    for x in range(12, 22):
-        put(img, x, 2, SKIN2)
-        put(img, x, 11, SKIN3)
-    put(img, 16, 6, SKIN0)
-    put(img, 17, 6, SKIN0)
+def _normalize_height(crop, mask, height=H):
+    ch, cw = mask.shape
+    nw = max(1, int(round(cw * (height / float(ch)))))
+    rgb_h = np.array(Image.fromarray(crop).resize((nw, height), Image.Resampling.BOX))
+    # downsample_mask keeps thin pixels on high Y, so flip to put hair there first.
+    mask_h = np.flipud(downsample_mask(np.flipud(mask), height, nw, keep_thin=True))
+    rgb_h[~mask_h] = (0, 0, 0)
+    return rgb_h, mask_h
 
-    # Underside of jaw / neck.
-    voxel_fill(img, 22, 2, 10, 10, (SKIN2, SKIN3, SKIN_COOL, SKIN2), 4)
-    for x in range(22, 32):
-        put(img, x, 2, SKIN3)
-        put(img, x, 11, SKIN_COOL)
 
-    # Side heads: hair at the back edge, pale cheek, jaw shade at the bottom.
-    for ox, flip in ((2, False), (22, True)):
-        voxel_fill(img, ox, 12, 10, 10, (SKIN1, SKIN0, SKIN2, SKIN1), ox)
-        for y in range(12, 18):
-            put(img, ox if not flip else ox + 9, y, HAIR1)
-            put(img, ox + 1 if not flip else ox + 8, y, HAIR2 if y % 2 == 0 else HAIR1)
-        for x in range(ox, ox + 10):
-            put(img, x, 19, SKIN2)
-            put(img, x, 20, SKIN3)
-            put(img, x, 21, SKIN_COOL)
-        # Ear hint
-        put(img, ox + 4, 16, SKIN2)
-        put(img, ox + 4, 17, SKIN_WARM)
+def extract_aligned_views(height=H):
+    four, topb = load_turnaround_images()
+    fg4 = segment_foreground(four)
+    lab4, comps4 = largest_components(fg4, 4)
+    if len(comps4) != 4:
+        raise RuntimeError(f"expected 4 orthographic figures, found {len(comps4)}")
 
-    # Front face, 10x10. Sharp anime eyes, stoic mouth, bang shadow on the forehead.
-    face = [
-        [SKIN2, SKIN3, SKIN2, SKIN1, SKIN1, SKIN1, SKIN1, SKIN2, SKIN3, SKIN2],
-        [SKIN1, SKIN1, SKIN0, SKIN0, SKIN0, SKIN0, SKIN0, SKIN0, SKIN1, SKIN1],
-        [SKIN1, BROW, BROW, BROW, SKIN1, SKIN1, BROW, BROW, BROW, SKIN1],
-        [SKIN1, LASH, LASH, LASH, SKIN1, SKIN1, LASH, LASH, LASH, SKIN1],
-        [SKIN1, LASH, SCLERA, IRIS, SKIN1, SKIN1, IRIS, SCLERA, LASH, SKIN1],
-        [SKIN2, SKIN2, IRIS, IRIS, SKIN1, SKIN1, IRIS, IRIS, SKIN2, SKIN2],
-        [SKIN1, SKIN1, SKIN2, SKIN1, SKIN0, SKIN2, SKIN1, SKIN2, SKIN1, SKIN1],
-        [SKIN1, SKIN1, SKIN1, SKIN2, SKIN3, SKIN3, SKIN2, SKIN1, SKIN1, SKIN1],
-        [SKIN2, SKIN2, SKIN1, MOUTH, MOUTH, MOUTH, MOUTH, SKIN1, SKIN2, SKIN2],
-        [SKIN3, SKIN_COOL, SKIN3, SKIN3, SKIN3, SKIN3, SKIN3, SKIN3, SKIN_COOL, SKIN3],
+    # Front image-right is the character's left (-X). Back image-left is -X.
+    # Left view faces -X: image-left is front (+Z). Right view faces +X: image-left is back (-Z).
+    specs = [
+        ("front", True),
+        ("left", True),
+        ("back", False),
+        ("right", False),
     ]
-    for y, row in enumerate(face):
-        for x, color in enumerate(row):
-            put(img, 12 + x, 12 + y, color)
-    # Iris highlight
-    put(img, 15, 16, SCLERA)
-    put(img, 18, 16, SCLERA)
-    # Soft bang shadow across the forehead so the hairline stays warm, never chalk-white.
-    for x in range(13, 21):
-        put(img, x, 12, SKIN3)
+    views = {}
+    for (name, flip_x), comp in zip(specs, comps4):
+        crop, mask = _crop_component(four, lab4, comp)
+        rgb_h, mask_h = _normalize_height(crop, mask, height)
+        views[name] = AlignedView(name, crop, mask, rgb_h, mask_h, flip_x)
 
-    # Back of head: hair cap over pale neck.
-    voxel_fill(img, 32, 12, 10, 10, (HAIR1, HAIR0, HAIR2, HAIR1), 7)
-    for x in range(32, 42):
-        put(img, x, 19, SKIN2)
-        put(img, x, 20, SKIN3)
-        put(img, x, 21, SKIN_COOL)
-
-
-def paint_hair(img):
-    voxel_fill(img, 56, 2, 10, 10, (HAIR1, HAIR0, HAIR2, HAIR3, HAIR1), 1)
-    voxel_fill(img, 46, 12, 10, 10, (HAIR1, HAIR2, HAIR0, HAIR3, HAIR1), 3)
-    voxel_fill(img, 8, 26, 20, 6, (HAIR1, HAIR0, HAIR2, HAIR1, HAIR3), 5)
-    # Strand highlights stay charcoal, never pale.
-    for x, y in ((58, 4), (61, 6), (49, 14), (53, 17), (12, 27), (20, 29)):
-        put(img, x, y, HAIR3)
+    fg7 = segment_foreground(topb, label_cut=0.88)
+    lab7, comps7 = largest_components(fg7, 3, min_size=2000)
+    if len(comps7) != 3:
+        raise RuntimeError(f"expected top/bottom/iso figures, found {len(comps7)}")
+    extra_names = ["top", "bottom", "iso"]
+    extras = {}
+    for name, comp in zip(extra_names, comps7):
+        crop, mask = _crop_component(topb, lab7, comp)
+        extras[name] = (crop, mask)
+    return views, extras
 
 
-def paint_shirt_and_belt(img):
-    voxel_fill(img, 2, 32, 6, 11, (SHIRT0, SHIRT1, SHIRT2, SHIRT_RIB), 2)
-    voxel_fill(img, 24, 32, 10, 11, (SHIRT0, SHIRT1, SHIRT2, SHIRT_RIB), 4)
+def view_masks_voxel(views, height=H):
+    """Return body-space masks with y=0 at the soles.
 
-    # Front shirt: ribbed placket, pale V-neck, two silver clasps.
-    voxel_fill(img, 8, 32, 10, 11, (SHIRT0, SHIRT1, SHIRT_RIB, SHIRT2), 1)
-    for y in range(32, 38):
-        put(img, 12, y, SKIN1)
-        put(img, 13, y, SKIN0)
-    put(img, 11, 33, SKIN2)
-    put(img, 14, 33, SKIN2)
-    put(img, 12, 35, SILVER)
-    put(img, 13, 35, SILVER_HI)
-    put(img, 12, 38, SILVER)
-    put(img, 13, 38, SILVER_DK)
-    for y in range(32, 43):
-        put(img, 8, y, SHIRT_RIB)
-        put(img, 17, y, SHIRT_RIB)
-        if y % 2 == 0:
-            put(img, 10, y, SHIRT2)
-            put(img, 15, y, SHIRT2)
-
-    # Belt band used by BELT / BUCKLE samples. Keep leather dark and the buckle crisp.
-    for y, shade in ((43, BELT1), (44, BELT0), (45, BELT1)):
-        for x in range(2, 34):
-            put(img, x, y, BELT2 if (x + y) % 5 == 0 else shade)
-    put(img, 11, 43, SILVER_MID)
-    put(img, 12, 43, SILVER)
-    put(img, 13, 43, SILVER_HI)
-    put(img, 12, 44, SILVER_MID)
-    put(img, 11, 44, BELT0)
-    put(img, 13, 44, BELT0)
+    Front/back: (Y, X) with X increasing toward +X (character right).
+    Left/right: (Y, Z) with Z increasing toward +Z (character front).
+    """
+    out = {}
+    for name, view in views.items():
+        mask = np.flipud(view.mask_h)
+        rgb = np.flipud(view.rgb_h)
+        if name in ("front", "left"):
+            # front: image-right = -X, so flip to make index increase with +X
+            # left: image-left = +Z, so flip to make index increase with +Z
+            mask = np.fliplr(mask)
+            rgb = np.fliplr(rgb)
+        out[name] = {"mask": mask, "rgb": rgb, "view": view}
+    return out
 
 
-def paint_coat(img):
-    voxel_fill(img, 52, 26, 20, 8, (COAT1, COAT0, COAT2, COAT3, COAT1), 2)
-
-    def coat_panel(x, y, w, h, salt, lapel=False):
-        voxel_fill(img, x, y, w, h, (COAT1, COAT0, COAT2, COAT1, COAT3), salt)
-        # Vertical fold seams
-        for xx in range(x + 2, x + w - 1, 3):
-            for yy in range(y, y + h):
-                put(img, xx, yy, COAT_SEAM if yy % 3 else COAT0)
-        # Edge piping
-        for yy in range(y, y + h):
-            put(img, x, yy, COAT0)
-            put(img, x + w - 1, yy, COAT2)
-        if lapel:
-            for yy in range(y, y + h):
-                put(img, x + 1, yy, COAT3)
-                put(img, x + w - 2, yy, COAT3)
-            # Flush silver studs on the lapel columns
-            for yy in (y + 3, y + 7, y + 11):
-                if yy < y + h:
-                    put(img, x + 1, yy, SILVER)
-                    put(img, x + w - 2, yy, SILVER)
-
-    coat_panel(40, 34, 8, 14, 3)
-    coat_panel(48, 34, 12, 14, 1, lapel=True)
-    coat_panel(68, 34, 12, 14, 5)
-    coat_panel(84, 34, 10, 12, 4)
-    coat_panel(102, 34, 22, 12, 6)
-    # Extra opaque coat leftovers from the previous atlas footprint.
-    voxel_fill(img, 40, 26, 12, 8, (COAT1, COAT0, COAT2, COAT1), 8)
-    voxel_fill(img, 84, 26, 20, 8, (COAT1, COAT2, COAT0, COAT3), 9)
-    voxel_fill(img, 84, 46, 40, 2, (COAT0, COAT1, COAT2, COAT1), 10)
+def is_background_color(rgb):
+    r, g, b = [int(v) for v in rgb]
+    luma = (r + g + b) / 3.0
+    sat = max(r, g, b) - min(r, g, b)
+    return luma >= 175 and sat <= 18
 
 
-def paint_arms(img):
-    def sleeve(x, y, w, salt):
-        voxel_fill(img, x, y, w, 9, (COAT1, COAT0, COAT2, COAT3, COAT1), salt)
-        for xx in range(x + 2, x + w - 1, 3):
-            for yy in range(y, y + 9):
-                put(img, xx, yy, COAT_SEAM if yy % 2 == 0 else COAT0)
-        # Dark cuff band + one silver stud
-        for xx in range(x, x + w):
-            put(img, xx, y + 9, COAT3)
-        put(img, x + w // 2, y + 9, SILVER)
-        # Thin pale wrist, then dark glove
-        for xx in range(x, x + w):
-            put(img, xx, y + 10, GLOVE0)
-            put(img, xx, y + 11, SKIN1)
-            put(img, xx, y + 12, GLOVE1)
-            put(img, xx, y + 13, GLOVE2 if xx % 2 == 0 else GLOVE0)
-
-    sleeve(2, 58, 16, 2)
-    sleeve(24, 58, 16, 5)
+def is_gold_color(rgb):
+    r, g, b = [int(v) for v in rgb]
+    return r > 130 and g > 90 and b < 145 and r > b + 35 and g > b + 15
 
 
-def paint_legs(img):
-    def leg(x, salt):
-        voxel_fill(img, x, 59, 5, 8, (TROUSER1, TROUSER0, TROUSER2, TROUSER3, TROUSER1), salt)
-        # Knee crease
-        for xx in range(x, x + 5):
-            put(img, xx, 63, TROUSER0)
-            put(img, xx, 64, TROUSER2)
-        # Boot cuff, leather body, sole. No silver in the leather band:
-        # the single boot stud is a mesh voxel, not a texture stripe.
-        for xx in range(x, x + 5):
-            put(img, xx, 67, BOOT3)
-            put(img, xx, 68, BOOT1)
-            put(img, xx, 69, BOOT2 if xx == x + 2 else BOOT1)
-            put(img, xx, 70, BOOT0)
-            put(img, xx, 71, BOOT0)
-            put(img, xx, 72, SOLE)
-        put(img, x + 1, 68, BOOT2)
-        put(img, x + 3, 69, BOOT0)
-
-    # Wider painted footprint than the 5px UV island, matching the previous atlas.
-    for x0, salt in ((48, 1), (74, 4)):
-        voxel_fill(img, x0, 59, 16, 8, (TROUSER1, TROUSER0, TROUSER2, TROUSER1), salt)
-        for xx in range(x0, x0 + 16):
-            put(img, xx, 67, BOOT3)
-            put(img, xx, 68, BOOT1)
-            put(img, xx, 69, BOOT1)
-            put(img, xx, 70, BOOT0)
-    leg(53, 2)
-    leg(79, 6)
-    # Sole samples used by SOLE voxels.
-    for x in range(53, 58):
-        put(img, x, 72, SOLE)
-        put(img, x, 73, SOLE)
-    for x in range(79, 84):
-        put(img, x, 72, SOLE)
-        put(img, x, 73, SOLE)
+def is_skin_color(rgb):
+    r, g, b = [int(v) for v in rgb]
+    luma = (r + g + b) / 3.0
+    return r > b + 12 and r > 145 and g > 115 and luma < 245 and luma > 120
 
 
-def paint_katana(img):
-    # Kashira / pommel cap
-    for y in (82, 83):
-        for x in range(2, 12):
-            put(img, x, y, BRONZE if x in (2, 11) else GOLD_DK)
-        put(img, 6, y, GOLD)
-        put(img, 7, y, GOLD_HI)
+def is_silver_color(rgb):
+    r, g, b = [int(v) for v in rgb]
+    luma = (r + g + b) / 3.0
+    sat = max(r, g, b) - min(r, g, b)
+    return luma >= 145 and sat <= 36 and luma < 245
 
-    # Antique gold tsuba with a darker underside row
-    for x in range(2, 12):
-        put(img, x, 84, GOLD_DK if x in (2, 11) else GOLD)
-        put(img, x, 85, GOLD_DK if x in (2, 11) else GOLD_HI)
-    put(img, 6, 84, GOLD_HI)
-    put(img, 7, 85, GOLD)
 
-    # Black tsuka-ito with small silver diamond openings, not a full checker.
-    for y in range(86, 93):
-        for x in range(2, 12):
-            put(img, x, y, WRAP1 if (x + y) % 2 == 0 else WRAP0)
-        # Sparse diamond wrap openings
-        if y % 2 == 0:
-            put(img, 4, y, SILVER)
-            put(img, 8, y, SILVER_HI)
-        else:
-            put(img, 6, y, SILVER)
-            put(img, 10, y, SILVER_DK)
+def clean_sample(rgb, fallback):
+    if rgb is None or is_background_color(rgb):
+        return fallback
+    return tuple(int(v) for v in rgb)
 
-    # Charcoal saya with a quiet center ridge and antique tip.
-    for y in range(93, 107):
-        for x in range(2, 12):
-            if x in (2, 11):
-                put(img, x, y, SAYA0)
-            elif x in (5, 6):
-                put(img, x, y, SAYA2)
+
+def sample_highres(view: AlignedView, u, v_from_bottom, height=H):
+    """Sample the high-res crop. u is 0..1 across the normalized voxel width."""
+    ch, cw = view.mask.shape
+    # normalized voxel image uses the same aspect as the crop
+    x = int(np.clip(round(u * (cw - 1)), 0, cw - 1))
+    y_from_top = int(np.clip(round((1.0 - v_from_bottom) * (ch - 1)), 0, ch - 1))
+    if view.mask[y_from_top, x]:
+        return tuple(int(c) for c in view.rgb[y_from_top, x])
+    # search nearby foreground
+    best = None
+    best_d = 1e9
+    for rad in range(1, 8):
+        y0, y1 = max(0, y_from_top - rad), min(ch, y_from_top + rad + 1)
+        x0, x1 = max(0, x - rad), min(cw, x + rad + 1)
+        sub_m = view.mask[y0:y1, x0:x1]
+        if not sub_m.any():
+            continue
+        ys, xs = np.where(sub_m)
+        for yy, xx in zip(ys, xs):
+            d = (yy + y0 - y_from_top) ** 2 + (xx + x0 - x) ** 2
+            if d < best_d:
+                best_d = d
+                best = tuple(int(c) for c in view.rgb[yy + y0, xx + x0])
+        if best is not None:
+            return best
+    return None
+
+
+class PaletteAtlas:
+    """Pack opaque colors into 128x128, one pixel per cell, sampled at centers."""
+
+    def __init__(self):
+        self.colors = []
+        self.index = {}
+        self.image = np.zeros((TEX, TEX, 4), dtype=np.uint8)
+
+    def quantize(self, rgb):
+        r, g, b = [int(v) for v in rgb]
+        # Keep accents crisp; gently posterize cloth so the atlas stays compact.
+        if is_gold_color((r, g, b)) or is_silver_color((r, g, b)) or is_skin_color((r, g, b)):
+            return (r, g, b)
+        return (r & ~3, g & ~3, b & ~3)
+
+    def add(self, rgb):
+        key = self.quantize(rgb)
+        if key not in self.index:
+            if len(self.colors) >= TEX * TEX:
+                # Fold into the nearest existing color.
+                arr = np.array(self.colors, dtype=np.int16)
+                d = np.abs(arr - np.array(key, dtype=np.int16)).sum(axis=1)
+                key = self.colors[int(np.argmin(d))]
             else:
-                put(img, x, y, SAYA1 if (y + x) % 3 else SAYA3)
-    for x in range(2, 12):
-        put(img, x, 107, BRONZE if x in (2, 3, 10, 11) else GOLD_DK)
-    put(img, 6, 107, BRONZE)
-    put(img, 7, 107, GOLD_DK)
+                self.index[key] = len(self.colors)
+                self.colors.append(key)
+        return self.index[key]
 
+    def uv(self, color_index):
+        x = color_index % TEX
+        y = color_index // TEX
+        return ((x + 0.5) / TEX, 1.0 - (y + 0.5) / TEX)
 
-def preserve_opaque_footprint(img, previous):
-    """Keep every previously opaque pixel opaque so old UVs cannot punch holes."""
-    fallback = COAT1
-    for y in range(128):
-        for x in range(128):
-            was_opaque = previous is not None and int(previous[y, x, 3]) == 255
-            now_opaque = int(img[y, x, 3]) == 255
-            if was_opaque and not now_opaque:
-                img[y, x] = fallback
-            if now_opaque:
-                img[y, x, 3] = 255
+    def build_image(self):
+        self.image[:, :] = (12, 13, 16, 255)
+        for i, (r, g, b) in enumerate(self.colors):
+            x = i % TEX
+            y = i // TEX
+            self.image[y, x] = (r, g, b, 255)
+        # Fill unused cells with opaque charcoal so any stray sample stays solid.
+        return self.image
+
+    def save(self, path=SKIN_PATH):
+        img = self.build_image()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        Image.fromarray(img, "RGBA").save(path)
+        opaque = int(np.sum(img[:, :, 3] == 255))
+        print(f"wrote {path} colors={len(self.colors)} opaque={opaque}")
+        return img
 
 
 def main():
-    previous = None
-    if os.path.exists(SKIN_PATH):
-        previous = np.array(Image.open(SKIN_PATH).convert("RGBA"))
-
-    img = np.zeros((128, 128, 4), dtype=np.uint8)
-    paint_face(img)
-    paint_hair(img)
-    paint_shirt_and_belt(img)
-    paint_coat(img)
-    paint_arms(img)
-    paint_legs(img)
-    paint_katana(img)
-    preserve_opaque_footprint(img, previous)
-
-    # Accent pixels the sculptor samples by coordinate must stay on-palette.
-    put(img, 16, 18, SKIN1)          # PIX skin
-    put(img, 12, 21, SKIN_COOL)      # PIX skin_shadow
-    put(img, 50, 16, HAIR1)          # PIX hair
-    put(img, 58, 6, HAIR3)           # PIX hair_hi
-    put(img, 12, 38, SHIRT1)         # PIX shirt
-    put(img, 12, 35, SILVER)         # PIX silver / shirt clasp
-    put(img, 12, 43, SILVER)         # PIX buckle
-    put(img, 10, 43, BELT1)          # PIX belt
-    put(img, 8, 70, GLOVE1)          # PIX glove
-    put(img, 8, 69, SKIN1)           # PIX wrist
-    put(img, 8, 67, COAT3)           # PIX cuff
-    put(img, 55, 63, TROUSER1)       # PIX trouser
-    put(img, 55, 69, BOOT1)          # PIX boot — dark leather, never silver
-    put(img, 54, 69, BOOT1)          # PIX boot_stud leather neighbor
-    put(img, 55, 72, SOLE)           # PIX sole
-    put(img, 6, 87, WRAP0)           # PIX tsuka
-    put(img, 5, 85, GOLD_HI)         # PIX tsuka_wrap neighbor on tsuba
-    put(img, 6, 84, GOLD)            # PIX gold
-    put(img, 6, 100, SAYA1)          # PIX saya
-    put(img, 6, 107, BRONZE)         # PIX saya_tip
-    put(img, 6, 82, GOLD)            # PIX pommel
-
-    Image.fromarray(img, "RGBA").save(SKIN_PATH)
-    opaque = int(np.sum(img[:, :, 3] == 255))
-    print(f"wrote {SKIN_PATH} opaque={opaque}")
+    views, extras = extract_aligned_views()
+    debug = os.path.join("/tmp", "player_turnaround_views")
+    os.makedirs(debug, exist_ok=True)
+    for name, view in views.items():
+        Image.fromarray(view.rgb_h).save(os.path.join(debug, f"{name}.png"))
+        Image.fromarray(view.mask_h.astype(np.uint8) * 255).save(os.path.join(debug, f"{name}_mask.png"))
+        print(name, "highres", view.mask.shape, "norm", view.mask_h.shape, "flip", view.flip_x)
+    for name, (crop, mask) in extras.items():
+        print(name, "highres", mask.shape)
+        Image.fromarray(crop).save(os.path.join(debug, f"{name}.png"))
+    print("extracted aligned turnaround views")
 
 
 if __name__ == "__main__":
